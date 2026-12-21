@@ -906,51 +906,6 @@ input[type="range"] {
   min-width: 180px;
 }
 
-/* Mobile-Only Rotate Overlay */
-.rotate-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  background: rgba(6, 3, 8, 0.95);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  text-align: center;
-}
-
-.rotate-card {
-  max-width: 320px;
-  background: var(--panel-bg);
-  border: 1px solid var(--crimson);
-  border-radius: 14px;
-  padding: 24px 20px;
-}
-
-.rotate-phone-icon {
-  font-size: 44px;
-  margin-bottom: 10px;
-  animation: rotateHint 1.6s ease-in-out infinite;
-}
-
-@keyframes rotateHint {
-  0%, 100% { transform: rotate(0deg); }
-  50% { transform: rotate(-90deg); }
-}
-
-.rotate-card h2 {
-  font-size: 18px;
-  letter-spacing: 1.5px;
-  color: var(--gold);
-  margin-bottom: 8px;
-}
-
-.rotate-card p {
-  font-size: 13px;
-  color: var(--text-muted);
-  line-height: 1.45;
-}
-
 @media (max-width: 768px) {
   .hud-top-left { width: 175px; }
   .hud-controls-hint { display: none; }
@@ -959,7 +914,7 @@ input[type="range"] {
   .hud-bottom-center { bottom: 165px; }
 }
 
-/* Mobile Landscape Layout & Transparent Comfortable Controls */
+/* Mobile Layout & Transparent Comfortable Controls (Landscape + Portrait Fallback) */
 body.is-mobile .hud-controls-hint {
   display: none;
 }
@@ -994,6 +949,41 @@ body.is-mobile .m-btn {
 
 body.is-mobile .m-btn-small {
   height: 50px;
+}
+
+/* Responsive landscape-style HUD when browser stays in portrait */
+body.is-mobile-portrait .hud-top-left {
+  width: 155px;
+  top: 10px;
+  left: 10px;
+}
+
+body.is-mobile-portrait .hud-top-center {
+  top: 64px;
+  min-width: 220px;
+}
+
+body.is-mobile-portrait .hud-bottom-center {
+  bottom: 185px;
+}
+
+body.is-mobile-portrait .joystick-zone {
+  bottom: 16px;
+  left: 10px;
+  width: 136px;
+  height: 136px;
+}
+
+body.is-mobile-portrait .mobile-action-pad {
+  bottom: 16px;
+  right: 10px;
+  grid-template-columns: repeat(3, 56px);
+  gap: 7px;
+}
+
+body.is-mobile-portrait .m-btn {
+  height: 54px;
+  font-size: 10px;
 }
 
 @media (max-height: 520px) and (orientation: landscape) {

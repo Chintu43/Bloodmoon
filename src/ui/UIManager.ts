@@ -42,8 +42,8 @@ export class UIManager {
   private screens: Record<Exclude<ScreenName, 'none'>, HTMLElement>;
   private hud = document.getElementById('hud')!;
   private mobileControls = document.getElementById('mobile-controls')!;
-  private rotateOverlay = document.getElementById('rotate-overlay')!;
   private damageVignette = document.getElementById('damage-vignette')!;
+  private orientationAttempted = false;
   private bossBanner = document.getElementById('boss-banner')!;
   private bossBannerName = document.getElementById('boss-banner-name')!;
   private floatingLayer = document.getElementById('floating-text-layer')!;
@@ -260,14 +260,31 @@ export class UIManager {
   }
 
   public async requestLandscapeOrientation(): Promise<void> {
-    if (!this.isMobileDevice()) return;
+    if (!this.isMobileDevice() || this.orientationAttempted) return;
+    this.orientationAttempted = true;
+
+    try {
+      const el = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      if (!document.fullscreenElement) {
+        if (typeof el.requestFullscreen === 'function') {
+          await el.requestFullscreen();
+        } else if (typeof el.webkitRequestFullscreen === 'function') {
+          await el.webkitRequestFullscreen();
+        }
+      }
+    } catch {
+      // Fullscreen not supported or declined; continue smoothly without blocking
+    }
+
     try {
       const orient = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
       if (orient && typeof orient.lock === 'function') {
         await orient.lock('landscape');
       }
     } catch {
-      // Orientation lock not supported or requires fullscreen; #rotate-overlay handles portrait fallback
+      // Orientation lock not supported (e.g. iOS Safari); responsive layout handles portrait seamlessly
     }
     this.refreshTouchVisibility();
   }
@@ -279,9 +296,8 @@ export class UIManager {
     document.body.classList.toggle('is-mobile', showControls);
     this.mobileControls.classList.toggle('hidden', !showControls);
 
-    // Show rotate-your-phone overlay ONLY on real mobile devices in portrait mode
     const isPortrait = window.innerHeight > window.innerWidth;
-    this.rotateOverlay.classList.toggle('hidden', !(mobile && isPortrait));
+    document.body.classList.toggle('is-mobile-portrait', showControls && isPortrait);
   }
 
   private syncSettingsUI(): void {

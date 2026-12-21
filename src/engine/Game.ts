@@ -172,10 +172,14 @@ export class Game {
   }
 
   private bindInputs(): void {
-    window.addEventListener('resize', () => {
+    const handleResize = () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.applyQualityToRenderer(this.saveData.graphics);
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', () => {
+      window.setTimeout(handleResize, 120);
     });
 
     window.addEventListener('keydown', (e) => {
