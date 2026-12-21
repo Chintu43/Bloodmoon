@@ -42,6 +42,7 @@ export class UIManager {
   private screens: Record<Exclude<ScreenName, 'none'>, HTMLElement>;
   private hud = document.getElementById('hud')!;
   private mobileControls = document.getElementById('mobile-controls')!;
+  private rotateOverlay = document.getElementById('rotate-overlay')!;
   private damageVignette = document.getElementById('damage-vignette')!;
   private bossBanner = document.getElementById('boss-banner')!;
   private bossBannerName = document.getElementById('boss-banner-name')!;
@@ -83,6 +84,9 @@ export class UIManager {
     this.bindJoystick();
     this.syncSettingsUI();
     this.refreshTouchVisibility();
+
+    window.addEventListener('resize', () => this.refreshTouchVisibility());
+    window.addEventListener('orientationchange', () => this.refreshTouchVisibility());
   }
 
   private bindButtons(): void {
@@ -217,18 +221,25 @@ export class UIManager {
       this.joystickVector.set(dx / maxDist, -dy / maxDist);
     };
 
-    const resetStick = () => {
-      activeTouchId = null;
-      stick.style.transform = 'translate(0px, 0px)';
-      this.joystickVector.set(0, 0);
+    const resetStick = (e: TouchEvent) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === activeTouchId) {
+          activeTouchId = null;
+          stick.style.transform = 'translate(0px, 0px)';
+          this.joystickVector.set(0, 0);
+          break;
+        }
+      }
     };
 
     zone.addEventListener('touchstart', (e) => {
       e.preventDefault();
-      const t = e.changedTouches[0];
-      activeTouchId = t.identifier;
-      updateStick(t.clientX, t.clientY);
-    });
+      if (activeTouchId === null && e.changedTouches.length > 0) {
+        const t = e.changedTouches[0];
+        activeTouchId = t.identifier;
+        updateStick(t.clientX, t.clientY);
+      }
+    }, { passive: false });
     zone.addEventListener('touchmove', (e) => {
       e.preventDefault();
       for (let i = 0; i < e.changedTouches.length; i++) {
@@ -236,16 +247,41 @@ export class UIManager {
           updateStick(e.changedTouches[i].clientX, e.changedTouches[i].clientY);
         }
       }
-    });
+    }, { passive: false });
     zone.addEventListener('touchend', resetStick);
     zone.addEventListener('touchcancel', resetStick);
   }
 
+  public isMobileDevice(): boolean {
+    const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const mobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+    const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    return hasTouch && (coarsePointer || mobileUA);
+  }
+
+  public async requestLandscapeOrientation(): Promise<void> {
+    if (!this.isMobileDevice()) return;
+    try {
+      const orient = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
+      if (orient && typeof orient.lock === 'function') {
+        await orient.lock('landscape');
+      }
+    } catch {
+      // Orientation lock not supported or requires fullscreen; #rotate-overlay handles portrait fallback
+    }
+    this.refreshTouchVisibility();
+  }
+
   public refreshTouchVisibility(): void {
-    const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-    const show =
-      this.saveData.touchMode === 'on' || (this.saveData.touchMode === 'auto' && isTouchDevice);
-    this.mobileControls.classList.toggle('hidden', !show);
+    const mobile = this.isMobileDevice();
+    const showControls =
+      this.saveData.touchMode === 'on' || (this.saveData.touchMode === 'auto' && mobile);
+    document.body.classList.toggle('is-mobile', showControls);
+    this.mobileControls.classList.toggle('hidden', !showControls);
+
+    // Show rotate-your-phone overlay ONLY on real mobile devices in portrait mode
+    const isPortrait = window.innerHeight > window.innerWidth;
+    this.rotateOverlay.classList.toggle('hidden', !(mobile && isPortrait));
   }
 
   private syncSettingsUI(): void {

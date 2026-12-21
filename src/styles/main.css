@@ -906,10 +906,128 @@ input[type="range"] {
   min-width: 180px;
 }
 
+/* Mobile-Only Rotate Overlay */
+.rotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(6, 3, 8, 0.95);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+}
+
+.rotate-card {
+  max-width: 320px;
+  background: var(--panel-bg);
+  border: 1px solid var(--crimson);
+  border-radius: 14px;
+  padding: 24px 20px;
+}
+
+.rotate-phone-icon {
+  font-size: 44px;
+  margin-bottom: 10px;
+  animation: rotateHint 1.6s ease-in-out infinite;
+}
+
+@keyframes rotateHint {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-90deg); }
+}
+
+.rotate-card h2 {
+  font-size: 18px;
+  letter-spacing: 1.5px;
+  color: var(--gold);
+  margin-bottom: 8px;
+}
+
+.rotate-card p {
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
 @media (max-width: 768px) {
   .hud-top-left { width: 175px; }
   .hud-controls-hint { display: none; }
   .power-hotbar { gap: 4px; }
   .power-slot { width: 42px; height: 42px; }
   .hud-bottom-center { bottom: 165px; }
+}
+
+/* Mobile Landscape Layout & Transparent Comfortable Controls */
+body.is-mobile .hud-controls-hint {
+  display: none;
+}
+
+body.is-mobile .joystick-zone {
+  bottom: 14px;
+  left: 16px;
+  width: 150px;
+  height: 150px;
+  opacity: 0.72;
+}
+
+body.is-mobile .joystick-base {
+  width: 124px;
+  height: 124px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+body.is-mobile .mobile-action-pad {
+  bottom: 14px;
+  right: 16px;
+  gap: 9px;
+  grid-template-columns: repeat(3, 64px);
+  opacity: 0.76;
+}
+
+body.is-mobile .m-btn {
+  height: 60px;
+  font-size: 11px;
+  backdrop-filter: blur(2px);
+}
+
+body.is-mobile .m-btn-small {
+  height: 50px;
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  body.is-mobile .hud-top-left {
+    top: 8px;
+    left: 10px;
+    width: 190px;
+    gap: 4px;
+  }
+  body.is-mobile .bar-group {
+    padding: 4px 6px;
+  }
+  body.is-mobile .bar-track {
+    height: 7px;
+  }
+  body.is-mobile .hud-top-center {
+    top: 6px;
+  }
+  body.is-mobile .hud-level {
+    font-size: 12px;
+  }
+  body.is-mobile .hud-wave {
+    font-size: 10px;
+  }
+  body.is-mobile .boss-hud {
+    margin-top: 4px;
+    padding: 4px 8px;
+    width: 280px;
+  }
+  body.is-mobile .hud-bottom-center {
+    bottom: 8px;
+  }
+  body.is-mobile .power-slot {
+    width: 38px;
+    height: 38px;
+  }
 }

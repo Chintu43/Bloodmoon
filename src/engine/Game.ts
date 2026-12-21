@@ -160,7 +160,13 @@ export class Game {
   }
 
   private applyQualityToRenderer(q: GraphicsQuality): void {
-    const dpr = q === 'high' ? Math.min(window.devicePixelRatio, 2) : q === 'medium' ? Math.min(window.devicePixelRatio, 1.35) : 1;
+    const mobileCap = this.ui?.isMobileDevice() ? 1.25 : 2;
+    const dpr =
+      q === 'high'
+        ? Math.min(window.devicePixelRatio, mobileCap)
+        : q === 'medium'
+          ? Math.min(window.devicePixelRatio, Math.min(1.35, mobileCap))
+          : 1;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   }
@@ -211,7 +217,7 @@ export class Game {
     canvas.addEventListener('mousedown', (e) => {
       if (this.gameState !== 'playing') return;
       this.audio.init();
-      if (document.pointerLockElement !== canvas && window.innerWidth > 768) {
+      if (document.pointerLockElement !== canvas && !this.ui.isMobileDevice()) {
         canvas.requestPointerLock?.();
       }
       if (e.button === 0) {
@@ -321,6 +327,7 @@ export class Game {
     this.audio.init();
     this.audio.applySettings(this.saveData.audio);
     this.audio.stopBossMusic();
+    this.ui.requestLandscapeOrientation();
 
     this.clearEnemies();
     this.vfx.clearAll();
