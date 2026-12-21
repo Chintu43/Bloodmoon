@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BLOOD MOON: GHOST WARRIORS</title>
+  <link rel="stylesheet" href="/src/styles/main.css" />
+</head>
+<body>
+  <div id="game-container"></div>
+
+  <!-- Damage / Blood Moon Screen Vignette -->
+  <div id="damage-vignette"></div>
+  <div id="boss-banner" class="hidden">
+    <div class="boss-banner-sub">SUPERNATURAL BOSS APPROACHES</div>
+    <div id="boss-banner-name" class="boss-banner-title">FOREST STALKER</div>
+  </div>
+
+  <!-- Floating Damage Numbers Container -->
+  <div id="floating-text-layer"></div>
+
+  <!-- Gameplay HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-top-left">
+      <div class="bar-group">
+        <div class="bar-label"><span>WARRIOR HEALTH</span><span id="hp-text">100 / 100</span></div>
+        <div class="bar-track"><div id="hp-fill" class="bar-fill hp-fill"></div></div>
+      </div>
+      <div class="bar-group">
+        <div class="bar-label"><span>SPIRIT ENERGY</span><span id="energy-text">100 / 100</span></div>
+        <div class="bar-track"><div id="energy-fill" class="bar-fill energy-fill"></div></div>
+      </div>
+      <div id="status-effects" class="status-effects"></div>
+    </div>
+
+    <div class="hud-top-center">
+      <div id="hud-level-title" class="hud-level">LEVEL 1 — THE AWAKENING</div>
+      <div id="hud-wave-info" class="hud-wave">WAVE 1/2 • ENEMIES: 3</div>
+      <div id="boss-hud" class="boss-hud hidden">
+        <div id="boss-hud-name" class="boss-hud-name">FOREST STALKER</div>
+        <div class="boss-bar-track"><div id="boss-hp-fill" class="boss-hp-fill"></div></div>
+      </div>
+    </div>
+
+    <div class="hud-top-right">
+      <button id="btn-pause" class="hud-icon-btn" title="Pause / Settings (ESC)">⚙</button>
+      <div id="combo-display" class="combo-display hidden">
+        <span id="combo-count">3</span><span class="combo-label">HIT COMBO</span>
+      </div>
+    </div>
+
+    <!-- Active Power & Unlocked Power Bar -->
+    <div class="hud-bottom-center">
+      <div id="power-hotbar" class="power-hotbar"></div>
+      <div class="hud-controls-hint" id="pc-hint">
+        LMB: Punch • RMB: Kick/Heavy • E: Special Power • Q: Dodge • F: Block • Space: Jump • Shift: Run
+      </div>
+    </div>
+
+    <!-- Mobile Touch Controls -->
+    <div id="mobile-controls" class="mobile-controls hidden">
+      <div id="joystick-zone" class="joystick-zone">
+        <div id="joystick-base" class="joystick-base">
+          <div id="joystick-stick" class="joystick-stick"></div>
+        </div>
+      </div>
+      <div class="mobile-action-pad">
+        <button id="m-btn-special" class="m-btn m-btn-special">POWER</button>
+        <button id="m-btn-punch" class="m-btn m-btn-punch">PUNCH</button>
+        <button id="m-btn-kick" class="m-btn m-btn-kick">KICK</button>
+        <button id="m-btn-jump" class="m-btn m-btn-small">JUMP</button>
+        <button id="m-btn-dodge" class="m-btn m-btn-small">DODGE</button>
+        <button id="m-btn-block" class="m-btn m-btn-small">BLOCK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Menu -->
+  <div id="screen-menu" class="overlay-screen">
+    <div class="menu-backdrop"></div>
+    <div class="menu-content">
+      <div class="moon-emblem"></div>
+      <div class="game-subtitle">SUPERNATURAL 3D COMBAT</div>
+      <h1 class="game-title">BLOOD MOON<br/><span>GHOST WARRIORS</span></h1>
+      <div class="menu-buttons">
+        <button id="btn-play" class="btn btn-primary">PLAY CAMPAIGN</button>
+        <button id="btn-levels" class="btn">LEVEL SELECTION</button>
+        <button id="btn-powers" class="btn">SPECIAL POWERS (20)</button>
+        <button id="btn-fists" class="btn">LEGENDARY FISTS (5)</button>
+        <button id="btn-settings" class="btn">SETTINGS</button>
+        <button id="btn-howto" class="btn">HOW TO PLAY</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Level Selection Screen -->
+  <div id="screen-levels" class="overlay-screen hidden">
+    <div class="panel-box panel-wide">
+      <h2>LEVEL SELECTION</h2>
+      <p class="panel-sub">Fight through 10 haunted nights. Unlock supernatural powers and defeat every Boss.</p>
+      <div id="levels-grid" class="levels-grid"></div>
+      <button class="btn btn-back" data-back="menu">BACK TO MENU</button>
+    </div>
+  </div>
+
+  <!-- Powers Collection Screen -->
+  <div id="screen-powers" class="overlay-screen hidden">
+    <div class="panel-box panel-wide">
+      <h2>SPECIAL POWERS (20)</h2>
+      <p class="panel-sub">Earn powers by completing levels and achieving high combat grades. Click an unlocked power to equip it.</p>
+      <div id="powers-grid" class="powers-grid"></div>
+      <button id="btn-powers-back" class="btn btn-back" data-back="menu">BACK TO MENU</button>
+    </div>
+  </div>
+
+  <!-- Legendary Fists Screen -->
+  <div id="screen-fists" class="overlay-screen hidden">
+    <div class="panel-box panel-wide">
+      <h2>LEGENDARY FISTS (5)</h2>
+      <p class="panel-sub">Ultra-rare physical hand upgrades earned through extraordinary combat feats. Equip 1 fist alongside any power.</p>
+      <div id="fists-grid" class="powers-grid"></div>
+      <button id="btn-fists-back" class="btn btn-back" data-back="menu">BACK TO MENU</button>
+    </div>
+  </div>
+
+  <!-- Settings Screen -->
+  <div id="screen-settings" class="overlay-screen hidden">
+    <div class="panel-box">
+      <h2>SETTINGS</h2>
+      <div class="setting-row">
+        <label>Graphics Quality</label>
+        <div class="btn-group" id="graphics-options">
+          <button class="btn-opt" data-quality="low">LOW</button>
+          <button class="btn-opt active" data-quality="medium">MEDIUM</button>
+          <button class="btn-opt" data-quality="high">HIGH</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <label>Music Volume <span id="vol-music-val">70%</span></label>
+        <input type="range" id="vol-music" min="0" max="100" value="70" />
+      </div>
+      <div class="setting-row">
+        <label>Ambience Volume <span id="vol-ambience-val">80%</span></label>
+        <input type="range" id="vol-ambience" min="0" max="100" value="80" />
+      </div>
+      <div class="setting-row">
+        <label>SFX Volume <span id="vol-sfx-val">90%</span></label>
+        <input type="range" id="vol-sfx" min="0" max="100" value="90" />
+      </div>
+      <div class="setting-row">
+        <label>Touch Controls</label>
+        <div class="btn-group" id="touch-options">
+          <button class="btn-opt active" data-touch="auto">AUTO</button>
+          <button class="btn-opt" data-touch="on">ALWAYS ON</button>
+          <button class="btn-opt" data-touch="off">OFF</button>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-resume-from-settings" class="btn btn-primary hidden">RESUME GAME</button>
+        <button id="btn-quit-to-menu" class="btn hidden">MAIN MENU</button>
+        <button id="btn-settings-back" class="btn btn-back" data-back="menu">BACK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- How to Play Screen -->
+  <div id="screen-howto" class="overlay-screen hidden">
+    <div class="panel-box panel-wide">
+      <h2>HOW TO PLAY</h2>
+      <div class="howto-grid">
+        <div class="howto-card">
+          <h3>PC CONTROLS</h3>
+          <ul>
+            <li><b>W A S D / Arrows</b> — Move Warrior</li>
+            <li><b>Mouse Move</b> — Rotate Camera (click game to lock cursor)</li>
+            <li><b>Left Click</b> — Punch (Chain 3x for 3-Hit Combo)</li>
+            <li><b>Right Click</b> — Kick / Heavy Attack (LMB + RMB for Combo)</li>
+            <li><b>Space</b> — Jump (Attack mid-air for Jump Strike)</li>
+            <li><b>Shift</b> — Sprint</li>
+            <li><b>Q</b> — Dodge Roll (Invulnerability Frames)</li>
+            <li><b>F</b> — Block (Reduces incoming damage by 75%)</li>
+            <li><b>E</b> — Activate Selected Supernatural Power</li>
+            <li><b>1 - 0 / Tab</b> — Switch Unlocked Powers</li>
+          </ul>
+        </div>
+        <div class="howto-card">
+          <h3>MOBILE & COMBAT TIPS</h3>
+          <ul>
+            <li><b>Left Joystick</b> — Move & Sprint at outer edge</li>
+            <li><b>Right Drag</b> — Rotate Camera</li>
+            <li><b>Action Buttons</b> — Punch, Kick, Jump, Dodge, Block, Power</li>
+            <li><b>Bosses</b> — Watch for red telegraphs & dodge! Bosses enrage below 40% HP.</li>
+            <li><b>Powers</b> — Spirit Energy regenerates over time and on landing hits.</li>
+          </ul>
+        </div>
+      </div>
+      <button class="btn btn-back" data-back="menu">BACK TO MENU</button>
+    </div>
+  </div>
+
+  <!-- Level Completed Results Screen -->
+  <div id="screen-complete" class="overlay-screen hidden">
+    <div class="panel-box panel-wide">
+      <div class="complete-badge" id="comp-level-badge">LEVEL COMPLETED</div>
+      <div class="grade-header">
+        <div class="grade-badge" id="comp-grade">S</div>
+        <div>
+          <div class="grade-score-label">PERFORMANCE SCORE</div>
+          <div class="grade-score-val" id="comp-score">82 / 100</div>
+        </div>
+      </div>
+      <div class="stats-grid">
+        <div class="stat-item"><span>Ghosts Defeated</span><strong id="comp-enemies">0</strong></div>
+        <div class="stat-item"><span>Time Taken</span><strong id="comp-time">0:00</strong></div>
+        <div class="stat-item"><span>Damage Received</span><strong id="comp-dmg">0</strong></div>
+        <div class="stat-item"><span>Remaining Health</span><strong id="comp-hp">100 / 100</strong></div>
+        <div class="stat-item"><span>Best Combo</span><strong id="comp-combo">0</strong></div>
+        <div class="stat-item"><span>Combat Accuracy</span><strong id="comp-acc">100%</strong></div>
+      </div>
+      <div class="rewards-box">
+        <div class="stat-item"><span>Guaranteed Power Reward</span><strong id="comp-reward" class="reward-text">—</strong></div>
+        <div class="stat-item hidden" id="comp-bonus-row"><span>Bonus Performance Power</span><strong id="comp-bonus" class="reward-text">—</strong></div>
+      </div>
+
+      <!-- Cinematic Legendary Fist Unlock Reveal (only shown when unlocked) -->
+      <div id="fist-reveal-box" class="fist-reveal-box hidden">
+        <div class="fist-reveal-badge">LEGENDARY FIST ACHIEVEMENT UNLOCKED</div>
+        <div class="fist-reveal-inner">
+          <canvas id="fist-preview-canvas" width="140" height="140"></canvas>
+          <div class="fist-reveal-info">
+            <h3 id="fist-reveal-name">TITAN FIST</h3>
+            <p id="fist-reveal-desc"></p>
+            <button id="btn-equip-revealed-fist" class="btn btn-primary">EQUIP NOW</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-next-level" class="btn btn-primary">NEXT LEVEL</button>
+        <button id="btn-replay-level" class="btn">REPLAY</button>
+        <button id="btn-complete-menu" class="btn">MAIN MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Death Screen -->
+  <div id="screen-death" class="overlay-screen hidden">
+    <div class="panel-box death-box">
+      <h2>YOU HAVE FALLEN</h2>
+      <p class="panel-sub">The Blood Moon claims another warrior. Rise again.</p>
+      <div class="modal-actions">
+        <button id="btn-restart-level" class="btn btn-primary">RESTART LEVEL</button>
+        <button id="btn-death-menu" class="btn">MAIN MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Final Victory Screen (Level 10) -->
+  <div id="screen-victory" class="overlay-screen hidden">
+    <div class="panel-box victory-box">
+      <div class="complete-badge">THE BLOOD MOON IS SHATTERED</div>
+      <h2>SUPERNATURAL CHAMPION</h2>
+      <p class="panel-sub">You defeated the Blood Moon God and conquered all 10 haunted nights of the forest!</p>
+      <div class="stats-list">
+        <div class="stat-item"><span>Total Enemies Vanquished</span><strong id="vic-enemies">0</strong></div>
+        <div class="stat-item"><span>Final Battle Time</span><strong id="vic-time">0:00</strong></div>
+        <div class="stat-item"><span>Powers Mastered</span><strong>10 / 10</strong></div>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-victory-menu" class="btn btn-primary">RETURN TO MAIN MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
