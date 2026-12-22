@@ -123,7 +123,7 @@ export const LEVELS: LevelConfig[] = [
     subtitle: '6 Supernatural Ghosts • Boss: Phantom Marshal',
     totalGhosts: 6,
     waves: [
-      [{ type: 'shadow_ghost', count: 2 }, { type: 'screamer', count: 1 }],
+      [{ type: 'crawler', count: 2 }, { type: 'screamer', count: 1 }],
       [{ type: 'phantom_warrior', count: 2 }, { type: 'blood_wraith', count: 1 }]
     ],
     hpMultiplier: 1.65,
@@ -171,8 +171,8 @@ export const LEVELS: LevelConfig[] = [
     subtitle: '8 Elite Ghosts • Boss: Nightmare Reaper',
     totalGhosts: 8,
     waves: [
-      [{ type: 'soul_reaper', count: 2 }, { type: 'blood_wraith', count: 2 }],
-      [{ type: 'phantom_warrior', count: 2 }, { type: 'screamer', count: 2 }]
+      [{ type: 'crawler', count: 2 }, { type: 'soul_reaper', count: 2 }],
+      [{ type: 'phantom_warrior', count: 2 }, { type: 'blood_wraith', count: 2 }]
     ],
     hpMultiplier: 1.95,
     dmgMultiplier: 1.65,

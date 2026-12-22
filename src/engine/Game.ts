@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LEVELS } from '../data/levels';
 import { POWERS } from '../data/powers';
+import { modelCache } from '../assets/ModelLoader';
 import { AudioManager } from '../audio/AudioManager';
 import { Terrain } from '../world/Terrain';
 import { ForestEnvironment } from '../world/ForestEnvironment';
@@ -73,6 +74,7 @@ export class Game {
 
     this.forest = new ForestEnvironment(this.scene, this.terrain, this.saveData.graphics);
     this.vfx = new VFXManager(this.scene);
+    void modelCache.preloadAll();
     this.player = new Player(this.scene, this.terrain, this.vfx, this.audio);
 
     this.ui = new UIManager(this.saveData, {
@@ -130,7 +132,12 @@ export class Game {
           spiritShards: parsed.spiritShards || 0,
           graphics: parsed.graphics || 'medium',
           touchMode: parsed.touchMode || 'auto',
-          audio: parsed.audio || { music: 0.7, ambience: 0.8, sfx: 0.9 }
+          audio: {
+            music: parsed.audio?.music ?? 0.7,
+            ambience: parsed.audio?.ambience ?? 0.8,
+            sfx: parsed.audio?.sfx ?? 0.9,
+            ghostVoices: parsed.audio?.ghostVoices ?? 0.85
+          }
         };
       }
     } catch {
@@ -147,7 +154,7 @@ export class Game {
       spiritShards: 0,
       graphics: 'medium',
       touchMode: 'auto',
-      audio: { music: 0.7, ambience: 0.8, sfx: 0.9 }
+      audio: { music: 0.7, ambience: 0.8, sfx: 0.9, ghostVoices: 0.85 }
     };
   }
 
@@ -222,7 +229,14 @@ export class Game {
       if (this.gameState !== 'playing') return;
       this.audio.init();
       if (document.pointerLockElement !== canvas && !this.ui.isMobileDevice()) {
-        canvas.requestPointerLock?.();
+        try {
+          const maybePromise = canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
+          if (maybePromise && typeof maybePromise.catch === 'function') {
+            maybePromise.catch(() => {});
+          }
+        } catch {
+          // Ignore pointer lock rejection in embedded webviews
+        }
       }
       if (e.button === 0) {
         this.player.triggerPunch(this.camYaw);
@@ -331,6 +345,7 @@ export class Game {
     this.audio.init();
     this.audio.applySettings(this.saveData.audio);
     this.audio.stopBossMusic();
+    this.audio.startGameplayMusic();
     this.ui.requestLandscapeOrientation();
 
     this.clearEnemies();
@@ -492,7 +507,8 @@ export class Game {
   private quitToMenu(): void {
     this.gameState = 'menu';
     document.exitPointerLock?.();
-    this.audio.stopBossMusic();
+    this.audio.stopGameplayMusic();
+    this.audio.startMenuMusic();
     this.clearEnemies();
     this.vfx.clearAll();
     this.ui.showScreen('menu');
@@ -644,7 +660,7 @@ export class Game {
     if (this.player.isDead) {
       this.gameState = 'ended';
       document.exitPointerLock?.();
-      this.audio.stopBossMusic();
+      this.audio.stopGameplayMusic();
       window.setTimeout(() => this.ui.showScreen('death'), 900);
       return;
     }
@@ -662,7 +678,7 @@ export class Game {
         // Level Completed! Evaluate performance & grant rewards
         this.gameState = 'ended';
         document.exitPointerLock?.();
-        this.audio.stopBossMusic();
+        this.audio.stopGameplayMusic();
 
         const telemetry: CombatTelemetry = {
           level: cfg.level,

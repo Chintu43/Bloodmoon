@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FistId } from '../types/game';
+import { modelCache } from '../assets/ModelLoader';
 
 export type WarriorAnimName =
   | 'idle'
@@ -24,6 +25,7 @@ export class WarriorModel {
   public mixer: THREE.AnimationMixer;
   public actions: Record<WarriorAnimName, THREE.AnimationAction>;
   public currentAnim: WarriorAnimName = 'idle';
+  public isGlbLoaded = false;
 
   public flameFistL!: THREE.Mesh;
   public flameFistR!: THREE.Mesh;
@@ -32,6 +34,8 @@ export class WarriorModel {
   public strengthAuraMesh: THREE.Mesh;
   public bloodMoonAuraMesh: THREE.Mesh;
 
+  private fallbackGroup = new THREE.Group();
+  private glbRoot: THREE.Object3D | null = null;
   private fistShellsL: THREE.Mesh[] = [];
   private fistShellsR: THREE.Mesh[] = [];
   private fistAuraL!: THREE.Mesh;
@@ -80,11 +84,12 @@ export class WarriorModel {
     const makeLathe = (points: Array<[number, number]>, segs = 14) =>
       new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), segs);
 
-    // Hips / Pelvis (center y = 0.96)
+    // Hips / Pelvis (center y = 0.96) inside fallbackGroup
+    this.root.add(this.fallbackGroup);
     const hips = new THREE.Group();
     hips.name = 'hips';
     hips.position.set(0, 0.96, 0);
-    this.root.add(hips);
+    this.fallbackGroup.add(hips);
 
     const pelvisGeo = makeLathe([[0.12, -0.09], [0.18, -0.02], [0.17, 0.08], [0.14, 0.12]], 14);
     pelvisGeo.scale(1.12, 1, 0.78);
@@ -131,12 +136,21 @@ export class WarriorModel {
     addPart(head, new THREE.SphereGeometry(0.024, 8, 8), skinMat, [-0.1, 0.17, 0]).scale.set(0.45, 1.1, 0.75);
     addPart(head, new THREE.SphereGeometry(0.024, 8, 8), skinMat, [0.1, 0.17, 0]).scale.set(0.45, 1.1, 0.75);
 
-    // Detailed Hairstyle (sculpted top + swept front + back)
-    const hairCapGeo = new THREE.SphereGeometry(0.124, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56);
-    hairCapGeo.scale(0.89, 1.05, 0.98);
-    addPart(head, hairCapGeo, hairMat, [0, 0.19, -0.005], [-0.18, 0, 0]);
-    addPart(head, new THREE.BoxGeometry(0.14, 0.05, 0.08), hairMat, [0, 0.27, 0.045], [0.22, 0, 0]);
-    addPart(head, new THREE.BoxGeometry(0.17, 0.1, 0.06), hairMat, [0, 0.16, -0.085]);
+    // Detailed Hairstyle (layered crown + swept front strands + sideburns + back)
+    const hairCapGeo = new THREE.SphereGeometry(0.125, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.56);
+    hairCapGeo.scale(0.9, 1.05, 0.99);
+    addPart(head, hairCapGeo, hairMat, [0, 0.192, -0.005], [-0.18, 0, 0]);
+    // Individual sculpted hair strands across brow & sides
+    for (let s = -3; s <= 3; s++) {
+      const sx = s * 0.022;
+      const sz = 0.088 - Math.abs(s) * 0.012;
+      addPart(head, new THREE.ConeGeometry(0.016, 0.085, 5), hairMat, [sx, 0.255, sz], [0.55, s * 0.1, s * 0.12]);
+    }
+    // Sideburns
+    addPart(head, new THREE.BoxGeometry(0.02, 0.07, 0.035), hairMat, [-0.095, 0.17, 0.02]);
+    addPart(head, new THREE.BoxGeometry(0.02, 0.07, 0.035), hairMat, [0.095, 0.17, 0.02]);
+    // Back hair layer
+    addPart(head, new THREE.CylinderGeometry(0.095, 0.085, 0.12, 10), hairMat, [0, 0.15, -0.05]);
 
     // Arms with muscular upper/forearms, gloves, and 5 fingers
     const buildArm = (side: 'L' | 'R', sign: number) => {
@@ -320,81 +334,252 @@ export class WarriorModel {
 
     this.disposables.push(shieldGeo, shieldMat, strGeo, strMat, bmGeo, bmMat);
 
-    this.mixer = new THREE.AnimationMixer(this.root);
+    this.mixer = new THREE.AnimationMixer(this.fallbackGroup);
     this.actions = this.buildClips();
     this.actions.idle.play();
+    this.loadRealGlbWarrior();
+  }
+
+  private async loadRealGlbWarrior(): Promise<void> {
+    try {
+      const { scene, animations } = await modelCache.instantiate('/models/vinish_soldier.glb');
+      const box = new THREE.Box3().setFromObject(scene);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const targetHeight = 1.78;
+      const scale = size.y > 0.01 ? targetHeight / size.y : 1;
+      scene.scale.setScalar(scale);
+
+      const scaledBox = new THREE.Box3().setFromObject(scene);
+      scene.position.y -= scaledBox.min.y;
+
+      this.fallbackGroup.visible = false;
+      this.glbRoot = scene;
+      this.root.add(scene);
+
+      // Attach Flame Fist, Legendary Fist Aura & Lightning Leg to real skeleton bones
+      const handL = scene.getObjectByName('Hand_L');
+      const handR = scene.getObjectByName('Hand_R');
+      const shinR = scene.getObjectByName('LowerLeg_R');
+      if (handL) {
+        handL.add(this.flameFistL);
+        handL.add(this.fistAuraL);
+      }
+      if (handR) {
+        handR.add(this.flameFistR);
+        handR.add(this.fistAuraR);
+      }
+      if (shinR) {
+        shinR.add(this.lightningLegR);
+      }
+
+      // Build mixer on the real GLB skeleton with native Idle/Walk/Run + skeletal combat clips
+      this.mixer.stopAllAction();
+      this.mixer = new THREE.AnimationMixer(scene);
+      this.actions = this.buildGlbClips(animations);
+      this.actions[this.currentAnim]?.play();
+      this.isGlbLoaded = true;
+      this.setEquippedFist(this.equippedFist);
+    } catch {
+      // Keep fallback procedural warrior if GLB fails
+    }
+  }
+
+  private buildGlbClips(nativeClips: THREE.AnimationClip[]): Record<WarriorAnimName, THREE.AnimationAction> {
+    const findNative = (name: string, fallbackDur: number, tracks: THREE.KeyframeTrack[]) => {
+      const found = nativeClips.find((c) => c.name.toLowerCase() === name.toLowerCase());
+      if (found) return this.mixer.clipAction(found);
+      return this.makeClip(name, fallbackDur, tracks, true);
+    };
+
+    const idle = findNative('Idle', 1.6, []);
+    const walk = findNative('Walk', 0.8, []);
+    const run = findNative('Run', 0.55, []);
+    const turnLeft = this.makeClip('turnLeft', 0.4, [
+      this.qTrack('Spine', [0, 0.4], [[0.06, 0.16, 0.06], [0.06, 0.16, 0.06]])
+    ]);
+    const turnRight = this.makeClip('turnRight', 0.4, [
+      this.qTrack('Spine', [0, 0.4], [[0.06, -0.16, -0.06], [0.06, -0.16, -0.06]])
+    ]);
+
+    const jump = this.makeClip('jump', 0.6, [
+      this.qTrack('UpperLeg_L', [0, 0.6], [[-0.5, 0, 0], [-0.5, 0, 0]]),
+      this.qTrack('LowerLeg_L', [0, 0.6], [[0.8, 0, 0], [0.8, 0, 0]]),
+      this.qTrack('UpperArm_L', [0, 0.6], [[0, 0, 1.2], [0, 0, 1.2]]),
+      this.qTrack('UpperArm_R', [0, 0.6], [[0, 0, -1.2], [0, 0, -1.2]])
+    ]);
+
+    const leftPunch = this.makeClip('leftPunch', 0.34, [
+      this.qTrack('Chest', [0, 0.14, 0.34], [[0.05, 0, 0], [0.15, -0.48, 0], [0.05, 0, 0]]),
+      this.qTrack('UpperArm_L', [0, 0.14, 0.34], [[0, 0, 0.4], [-1.45, 0.2, 0.2], [0, 0, 0.4]]),
+      this.qTrack('LowerArm_L', [0, 0.14, 0.34], [[-1.1, 0, 0], [-0.08, 0, 0], [-0.8, 0, 0]])
+    ], false);
+
+    const rightPunch = this.makeClip('rightPunch', 0.36, [
+      this.qTrack('Chest', [0, 0.15, 0.36], [[0.05, 0, 0], [0.15, 0.5, 0], [0.05, 0, 0]]),
+      this.qTrack('UpperArm_R', [0, 0.15, 0.36], [[0, 0, -0.4], [-1.5, -0.2, -0.2], [0, 0, -0.4]]),
+      this.qTrack('LowerArm_R', [0, 0.15, 0.36], [[-1.1, 0, 0], [-0.08, 0, 0], [-0.8, 0, 0]])
+    ], false);
+
+    const heavyPunch = this.makeClip('heavyPunch', 0.5, [
+      this.qTrack('Chest', [0, 0.15, 0.28, 0.5], [[0, -0.35, 0], [0.22, 0.65, 0], [0.25, 0.72, 0], [0.05, 0, 0]]),
+      this.qTrack('UpperArm_R', [0, 0.15, 0.28, 0.5], [[0.3, 0, -0.4], [-1.55, -0.2, -0.1], [-1.5, -0.2, -0.1], [0, 0, -0.4]]),
+      this.qTrack('LowerArm_R', [0, 0.15, 0.28, 0.5], [[-1.2, 0, 0], [-0.05, 0, 0], [-0.05, 0, 0], [-0.6, 0, 0]])
+    ], false);
+
+    const frontKick = this.makeClip('frontKick', 0.44, [
+      this.qTrack('Spine', [0, 0.2, 0.44], [[0, 0, 0], [-0.2, -0.15, 0], [0, 0, 0]]),
+      this.qTrack('UpperLeg_R', [0, 0.2, 0.44], [[0, 0, 0], [-1.45, 0, 0], [0, 0, 0]]),
+      this.qTrack('LowerLeg_R', [0, 0.1, 0.22, 0.44], [[0, 0, 0], [1.1, 0, 0], [0.06, 0, 0], [0, 0, 0]])
+    ], false);
+
+    const roundhouseKick = this.makeClip('roundhouseKick', 0.56, [
+      this.qTrack('Hips', [0, 0.28, 0.56], [[0, 0, 0], [0, 1.35, 0], [0, 0, 0]]),
+      this.qTrack('UpperLeg_R', [0, 0.28, 0.56], [[0, 0, 0], [-1.3, 0, -0.55], [0, 0, 0]]),
+      this.qTrack('LowerLeg_R', [0, 0.28, 0.56], [[0, 0, 0], [0.08, 0, 0], [0, 0, 0]])
+    ], false);
+
+    const dodge = this.makeClip('dodge', 0.42, [
+      this.qTrack('Spine', [0, 0.21, 0.42], [[0.15, 0, 0], [0.75, 0, 0], [0.1, 0, 0]])
+    ], false);
+
+    const block = this.makeClip('block', 0.4, [
+      this.qTrack('UpperArm_L', [0, 0.4], [[-1.1, 0.4, 0.2], [-1.1, 0.4, 0.2]]),
+      this.qTrack('LowerArm_L', [0, 0.4], [[-1.3, 0, 0], [-1.3, 0, 0]]),
+      this.qTrack('UpperArm_R', [0, 0.4], [[-1.1, -0.4, -0.2], [-1.1, -0.4, -0.2]]),
+      this.qTrack('LowerArm_R', [0, 0.4], [[-1.3, 0, 0], [-1.3, 0, 0]])
+    ]);
+
+    const hit = this.makeClip('hit', 0.32, [
+      this.qTrack('Spine', [0, 0.14, 0.32], [[0, 0, 0], [-0.4, 0.2, 0], [0, 0, 0]])
+    ], false);
+
+    const death = this.makeClip('death', 0.9, [
+      this.qTrack('Hips', [0, 0.5, 0.9], [[0, 0, 0], [-0.85, 0, 0], [-1.52, 0, 0]])
+    ], false);
+
+    const castPower = this.makeClip('castPower', 0.48, [
+      this.qTrack('UpperArm_L', [0, 0.2, 0.48], [[-0.4, 0, 0.2], [-2.1, 0, 0.4], [-1.1, 0, 0.2]]),
+      this.qTrack('UpperArm_R', [0, 0.2, 0.48], [[-0.4, 0, -0.2], [-2.1, 0, -0.4], [-1.1, 0, -0.2]])
+    ], false);
+
+    return {
+      idle, walk, run, turnLeft, turnRight, jump,
+      leftPunch, rightPunch, heavyPunch, frontKick, roundhouseKick,
+      dodge, block, hit, death, castPower
+    };
   }
 
   private createFaceTexture(): THREE.CanvasTexture {
     const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
+    c.width = 512;
+    c.height = 512;
     const ctx = c.getContext('2d')!;
 
-    // Natural skin base
-    const grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, '#d8a484');
-    grad.addColorStop(0.6, '#c99170');
-    grad.addColorStop(1, '#a97356');
+    // Natural skin base with warm/cool undertone gradient
+    const grad = ctx.createLinearGradient(0, 0, 0, 512);
+    grad.addColorStop(0, '#dba685');
+    grad.addColorStop(0.55, '#cb9271');
+    grad.addColorStop(1, '#a87154');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillRect(0, 0, 512, 512);
 
-    // Cheekbone / jaw subtle shading & stubble
-    ctx.fillStyle = 'rgba(70, 42, 30, 0.18)';
-    ctx.fillRect(0, 175, 256, 81);
+    // Subtle skin pores & natural micro-texture
+    for (let i = 0; i < 1600; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(95, 52, 34, 0.08)' : 'rgba(255, 224, 198, 0.07)';
+      ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+    }
 
-    // Eyebrows (focused warrior brow)
-    ctx.strokeStyle = '#1b130f';
-    ctx.lineWidth = 5;
+    // Cheekbone & jawline shading + light stubble
+    ctx.fillStyle = 'rgba(65, 38, 28, 0.16)';
     ctx.beginPath();
-    ctx.moveTo(86, 102);
-    ctx.lineTo(116, 108);
-    ctx.moveTo(170, 102);
-    ctx.lineTo(140, 108);
+    ctx.ellipse(180, 290, 42, 30, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(332, 290, 42, 30, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(42, 28, 22, 0.14)';
+    ctx.fillRect(0, 355, 512, 157);
+
+    // Detailed Eyebrows with hair strokes
+    ctx.strokeStyle = '#1b120e';
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(168, 202);
+    ctx.quadraticCurveTo(202, 196, 232, 212);
+    ctx.moveTo(344, 202);
+    ctx.quadraticCurveTo(310, 196, 280, 212);
     ctx.stroke();
 
-    // Eyes (sclera + dark iris + pupil)
-    [104, 152].forEach((ex) => {
-      ctx.fillStyle = '#f4f1ee';
+    // Realistic Eyes (eyelid crease, sclera, iris, pupil, catchlight)
+    [206, 306].forEach((ex) => {
+      // Upper eyelid crease
+      ctx.strokeStyle = 'rgba(85, 45, 30, 0.55)';
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.ellipse(ex, 118, 11, 5.5, 0, 0, Math.PI * 2);
+      ctx.arc(ex, 238, 24, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+
+      // Sclera
+      ctx.fillStyle = '#f2efec';
+      ctx.beginPath();
+      ctx.ellipse(ex, 236, 20, 10, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#3b2b22';
+      // Iris
+      ctx.fillStyle = '#4a3525';
       ctx.beginPath();
-      ctx.arc(ex, 118, 4.5, 0, Math.PI * 2);
+      ctx.arc(ex, 236, 9, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#0c0908';
+      // Pupil
+      ctx.fillStyle = '#0a0706';
       ctx.beginPath();
-      ctx.arc(ex, 118, 2.2, 0, Math.PI * 2);
+      ctx.arc(ex, 236, 4.5, 0, Math.PI * 2);
       ctx.fill();
+
+      // Eye catchlight
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex - 2.5, 233.5, 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Eyelashes
+      ctx.strokeStyle = '#18100c';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(ex, 236, 20, 10, 0, Math.PI, Math.PI * 2);
+      ctx.stroke();
     });
 
-    // Nose shadow
-    ctx.fillStyle = 'rgba(110, 65, 45, 0.35)';
+    // Nose bridge & nostrils
+    ctx.fillStyle = 'rgba(115, 68, 46, 0.34)';
     ctx.beginPath();
-    ctx.ellipse(128, 142, 7, 13, 0, 0, Math.PI * 2);
+    ctx.ellipse(256, 282, 13, 28, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(60, 32, 22, 0.5)';
+    ctx.beginPath();
+    ctx.arc(244, 306, 4, 0, Math.PI * 2);
+    ctx.arc(268, 306, 4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Mouth / Lips
-    ctx.fillStyle = '#8f4f45';
+    // Detailed Lips & Mouth
+    ctx.fillStyle = '#995449';
     ctx.beginPath();
-    ctx.ellipse(128, 174, 14, 4, 0, 0, Math.PI * 2);
+    ctx.ellipse(256, 348, 28, 8.5, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#5a2e28';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#522822';
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.moveTo(114, 174);
-    ctx.lineTo(142, 174);
+    ctx.moveTo(228, 348);
+    ctx.lineTo(284, 348);
     ctx.stroke();
 
     // Subtle warrior scar on left cheek
-    ctx.strokeStyle = 'rgba(145, 60, 55, 0.55)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(145, 58, 52, 0.55)';
+    ctx.lineWidth = 3.5;
     ctx.beginPath();
-    ctx.moveTo(92, 132);
-    ctx.lineTo(100, 152);
+    ctx.moveTo(182, 264);
+    ctx.lineTo(198, 302);
     ctx.stroke();
 
     return new THREE.CanvasTexture(c);
@@ -402,32 +587,39 @@ export class WarriorModel {
 
   private createSkinTexture(): THREE.CanvasTexture {
     const c = document.createElement('canvas');
-    c.width = 64;
-    c.height = 64;
+    c.width = 128;
+    c.height = 128;
     const ctx = c.getContext('2d')!;
     ctx.fillStyle = '#c89171';
-    ctx.fillRect(0, 0, 64, 64);
-    for (let i = 0; i < 120; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,220,195,0.06)' : 'rgba(90,50,35,0.06)';
-      ctx.fillRect(Math.random() * 64, Math.random() * 64, 3, 3);
+    ctx.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 450; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,220,195,0.07)' : 'rgba(90,50,35,0.07)';
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
     }
     return new THREE.CanvasTexture(c);
   }
 
   private createClothTexture(base: string, accent: string): THREE.CanvasTexture {
     const c = document.createElement('canvas');
-    c.width = 64;
-    c.height = 64;
+    c.width = 128;
+    c.height = 128;
     const ctx = c.getContext('2d')!;
     ctx.fillStyle = base;
-    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillRect(0, 0, 128, 128);
+    // Fabric weave + stitching lines
     ctx.fillStyle = accent;
-    for (let y = 0; y < 64; y += 4) {
-      ctx.fillRect(0, y, 64, 1);
+    for (let y = 0; y < 128; y += 4) {
+      ctx.fillRect(0, y, 128, 1);
     }
-    for (let x = 0; x < 64; x += 4) {
-      ctx.fillRect(x, 0, 1, 64);
+    for (let x = 0; x < 128; x += 4) {
+      ctx.fillRect(x, 0, 1, 128);
     }
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(64, 0);
+    ctx.lineTo(64, 128);
+    ctx.stroke();
     const tex = new THREE.CanvasTexture(c);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;

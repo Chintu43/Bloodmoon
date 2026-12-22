@@ -1,16 +1,47 @@
 import * as THREE from 'three';
 import { AudioSettings } from '../types/game';
 
+type SoundKey =
+  | 'wind'
+  | 'horror_ambience'
+  | 'menu_music'
+  | 'boss_intro'
+  | 'boss_drum'
+  | 'ghost_breath'
+  | 'creature_breath'
+  | 'ghost_growl'
+  | 'ghost_scream'
+  | 'boss_roar'
+  | 'ghost_hit'
+  | 'punch_fast'
+  | 'punch_heavy'
+  | 'kick_impact'
+  | 'player_effort'
+  | 'thunder';
+
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private masterGain!: GainNode;
   private musicGain!: GainNode;
   private ambienceGain!: GainNode;
   private sfxGain!: GainNode;
-  private settings: AudioSettings = { music: 0.7, ambience: 0.8, sfx: 0.9 };
-  private ambienceStarted = false;
+  private ghostVoicesGain!: GainNode;
+  private reverbNode!: ConvolverNode;
+
+  private buffers = new Map<SoundKey, AudioBuffer>();
+  private loadingStarted = false;
+  private settings: AudioSettings = { music: 0.7, ambience: 0.8, sfx: 0.9, ghostVoices: 0.85 };
+
+  private windSource: AudioBufferSourceNode | null = null;
+  private ambienceSource: AudioBufferSourceNode | null = null;
+  private menuMusicSource: AudioBufferSourceNode | null = null;
+  private gameplayBgmSource: AudioBufferSourceNode | null = null;
+  private gameplayBgmGain: GainNode | null = null;
   private bossMusicTimer: number | null = null;
-  private bossMusicStep = 0;
+  private activeGhostVoices = 0;
+  private lastFootstepTime = 0;
+  private inGameplay = false;
+  private inBossFight = false;
 
   public init(): void {
     if (this.ctx) {
@@ -19,7 +50,8 @@ export class AudioManager {
       }
       return;
     }
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
     this.ctx = new AudioCtx();
@@ -29,13 +61,86 @@ export class AudioManager {
     this.musicGain = this.ctx.createGain();
     this.ambienceGain = this.ctx.createGain();
     this.sfxGain = this.ctx.createGain();
+    this.ghostVoicesGain = this.ctx.createGain();
 
     this.musicGain.connect(this.masterGain);
     this.ambienceGain.connect(this.masterGain);
     this.sfxGain.connect(this.masterGain);
+    this.ghostVoicesGain.connect(this.masterGain);
+
+    // Subtle forest reverb bus
+    this.reverbNode = this.ctx.createConvolver();
+    this.reverbNode.buffer = this.createReverbImpulse(1.8, 2.8);
+    const reverbGain = this.ctx.createGain();
+    reverbGain.gain.value = 0.28;
+    this.reverbNode.connect(reverbGain);
+    reverbGain.connect(this.masterGain);
 
     this.applySettings(this.settings);
+    this.preloadAllSounds();
+  }
+
+  private createReverbImpulse(duration: number, decay: number): AudioBuffer {
+    const rate = this.ctx!.sampleRate;
+    const len = Math.floor(rate * duration);
+    const buf = this.ctx!.createBuffer(2, len, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+      }
+    }
+    return buf;
+  }
+
+  private async preloadAllSounds(): Promise<void> {
+    if (this.loadingStarted || !this.ctx) return;
+    this.loadingStarted = true;
+
+    const keys: SoundKey[] = [
+      'wind',
+      'horror_ambience',
+      'menu_music',
+      'boss_intro',
+      'boss_drum',
+      'ghost_breath',
+      'creature_breath',
+      'ghost_growl',
+      'ghost_scream',
+      'boss_roar',
+      'ghost_hit',
+      'punch_fast',
+      'punch_heavy',
+      'kick_impact',
+      'player_effort',
+      'thunder'
+    ];
+
+    await Promise.all(
+      keys.map(async (k) => {
+        try {
+          const res = await fetch(`/audio/${k}.mp3`);
+          if (!res.ok) return;
+          const arr = await res.arrayBuffer();
+          if (this.ctx) {
+            const decoded = await this.ctx.decodeAudioData(arr);
+            this.buffers.set(k, decoded);
+          }
+        } catch {
+          // Graceful fallback if offline or blocked
+        }
+      })
+    );
+
     this.startForestAmbience();
+    if (this.inGameplay) {
+      this.startGameplayMusic();
+      if (this.inBossFight) {
+        this.startBossMusic();
+      }
+    } else {
+      this.startMenuMusic();
+    }
   }
 
   public applySettings(settings: AudioSettings): void {
@@ -45,6 +150,7 @@ export class AudioManager {
     this.musicGain.gain.setTargetAtTime(settings.music, now, 0.05);
     this.ambienceGain.gain.setTargetAtTime(settings.ambience, now, 0.05);
     this.sfxGain.gain.setTargetAtTime(settings.sfx, now, 0.05);
+    this.ghostVoicesGain.gain.setTargetAtTime(settings.ghostVoices ?? 0.85, now, 0.05);
   }
 
   public updateListener(position: THREE.Vector3, forward: THREE.Vector3, up: THREE.Vector3): void {
@@ -63,312 +169,262 @@ export class AudioManager {
     }
   }
 
-  private createNoiseBuffer(durationSec: number): AudioBuffer | null {
-    if (!this.ctx) return null;
-    const sampleRate = this.ctx.sampleRate;
-    const length = Math.floor(sampleRate * durationSec);
-    const buffer = this.ctx.createBuffer(1, length, sampleRate);
-    const data = buffer.getChannelData(0);
-    let lastOut = 0;
-    for (let i = 0; i < length; i++) {
-      const white = Math.random() * 2 - 1;
-      data[i] = (lastOut + 0.02 * white) / 1.02;
-      lastOut = data[i];
-      data[i] *= 3.2;
+  private startForestAmbience(): void {
+    if (!this.ctx) return;
+    const windBuf = this.buffers.get('wind');
+    if (windBuf && !this.windSource) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = windBuf;
+      src.loop = true;
+      const g = this.ctx.createGain();
+      g.gain.value = 0.28;
+      src.connect(g);
+      g.connect(this.ambienceGain);
+      src.start();
+      this.windSource = src;
     }
-    return buffer;
+
+    const ambBuf = this.buffers.get('horror_ambience');
+    if (ambBuf && !this.ambienceSource) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = ambBuf;
+      src.loop = true;
+      const g = this.ctx.createGain();
+      g.gain.value = 0.22;
+      src.connect(g);
+      g.connect(this.ambienceGain);
+      src.start();
+      this.ambienceSource = src;
+    }
   }
 
-  private startForestAmbience(): void {
-    if (!this.ctx || this.ambienceStarted) return;
-    this.ambienceStarted = true;
+  public startMenuMusic(): void {
+    this.inGameplay = false;
+    this.inBossFight = false;
+    this.stopGameplayMusic();
+    if (!this.ctx || this.menuMusicSource) return;
+    const buf = this.buffers.get('menu_music');
+    if (!buf) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const g = this.ctx.createGain();
+    g.gain.value = 0.35;
+    src.connect(g);
+    g.connect(this.musicGain);
+    src.start();
+    this.menuMusicSource = src;
+  }
 
-    const noiseBuffer = this.createNoiseBuffer(4);
-    if (!noiseBuffer) return;
+  public stopMenuMusic(): void {
+    if (this.menuMusicSource) {
+      try {
+        this.menuMusicSource.stop();
+      } catch {
+        // ignore
+      }
+      this.menuMusicSource = null;
+    }
+  }
 
-    const windSrc = this.ctx.createBufferSource();
-    windSrc.buffer = noiseBuffer;
-    windSrc.loop = true;
+  public startGameplayMusic(): void {
+    this.inGameplay = true;
+    this.inBossFight = false;
+    this.stopMenuMusic();
+    if (!this.ctx || this.gameplayBgmSource) return;
+    const buf = this.buffers.get('horror_ambience');
+    if (!buf) return;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.playbackRate.value = 0.88; // Deeper dark horror drone & eerie strings
 
     const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 320;
-    filter.Q.value = 1.6;
+    filter.type = 'lowpass';
+    filter.frequency.value = 1100;
 
-    const lfo = this.ctx.createOscillator();
-    lfo.frequency.value = 0.14;
-    const lfoGain = this.ctx.createGain();
-    lfoGain.gain.value = 180;
-    lfo.connect(lfoGain);
-    lfoGain.connect(filter.frequency);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.01, this.ctx.currentTime);
+    g.gain.linearRampToValueAtTime(0.42, this.ctx.currentTime + 1.2);
 
-    const windGain = this.ctx.createGain();
-    windGain.gain.value = 0.22;
-
-    windSrc.connect(filter);
-    filter.connect(windGain);
-    windGain.connect(this.ambienceGain);
-
-    windSrc.start();
-    lfo.start();
-
-    // Occasional distant ghost whispers
-    window.setInterval(() => {
-      if (!this.ctx || this.ctx.state !== 'running') return;
-      if (Math.random() < 0.45) {
-        this.playGhostWhisper();
-      }
-    }, 6500);
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.musicGain);
+    src.start();
+    this.gameplayBgmSource = src;
+    this.gameplayBgmGain = g;
   }
 
-  private playGhostWhisper(): void {
+  public stopGameplayMusic(): void {
+    this.inGameplay = false;
+    this.inBossFight = false;
+    this.stopBossMusic();
+    if (this.gameplayBgmSource && this.gameplayBgmGain && this.ctx) {
+      const src = this.gameplayBgmSource;
+      const g = this.gameplayBgmGain;
+      this.gameplayBgmSource = null;
+      this.gameplayBgmGain = null;
+      try {
+        g.gain.setTargetAtTime(0.001, this.ctx.currentTime, 0.25);
+        window.setTimeout(() => {
+          try {
+            src.stop();
+          } catch {
+            // ignore
+          }
+        }, 650);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private playBuffer(
+    key: SoundKey,
+    dest: AudioNode,
+    volume = 0.7,
+    rate = 1.0,
+    withReverb = false
+  ): void {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    const panner = this.ctx.createStereoPanner();
-    panner.pan.value = Math.random() * 2 - 1;
-
-    osc.type = 'sine';
-    const base = 420 + Math.random() * 260;
-    osc.frequency.setValueAtTime(base, now);
-    osc.frequency.exponentialRampToValueAtTime(base * 0.72, now + 1.8);
-
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.045, now + 0.5);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 2.0);
-
-    osc.connect(gain);
-    gain.connect(panner);
-    panner.connect(this.ambienceGain);
-
-    osc.start(now);
-    osc.stop(now + 2.05);
+    const buf = this.buffers.get(key);
+    if (!buf) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = this.ctx.createGain();
+    g.gain.value = volume;
+    src.connect(g);
+    g.connect(dest);
+    if (withReverb) {
+      g.connect(this.reverbNode);
+    }
+    src.start();
   }
 
   private createPositionalDestination(pos?: THREE.Vector3): AudioNode {
-    if (!this.ctx || !pos) return this.sfxGain;
+    if (!this.ctx || !pos) return this.ghostVoicesGain;
     const panner = this.ctx.createPanner();
     panner.panningModel = 'HRTF';
     panner.distanceModel = 'inverse';
-    panner.refDistance = 4;
-    panner.maxDistance = 55;
-    panner.rolloffFactor = 1.2;
+    panner.refDistance = 3.5;
+    panner.maxDistance = 50;
+    panner.rolloffFactor = 1.3;
     panner.positionX.value = pos.x;
     panner.positionY.value = pos.y;
     panner.positionZ.value = pos.z;
-    panner.connect(this.sfxGain);
+    panner.connect(this.ghostVoicesGain);
     return panner;
+  }
+
+  public playFootstep(isRunning: boolean): void {
+    if (!this.ctx) return;
+    const now = performance.now();
+    const interval = isRunning ? 290 : 460;
+    if (now - this.lastFootstepTime < interval) return;
+    this.lastFootstepTime = now;
+
+    // Subtle low-pass soil/leaf crunch
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isRunning ? 95 : 75, t);
+    osc.frequency.exponentialRampToValueAtTime(32, t + 0.07);
+    gain.gain.setValueAtTime(isRunning ? 0.1 : 0.06, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(t);
+    osc.stop(t + 0.085);
   }
 
   public playPunch(heavy = false): void {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(heavy ? 150 : 210, now);
-    osc.frequency.exponentialRampToValueAtTime(38, now + (heavy ? 0.22 : 0.13));
-
-    gain.gain.setValueAtTime(heavy ? 0.45 : 0.3, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.24 : 0.15));
-
-    osc.connect(gain);
-    gain.connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.25);
+    this.playBuffer(heavy ? 'punch_heavy' : 'punch_fast', this.sfxGain, heavy ? 0.78 : 0.6, 0.95 + Math.random() * 0.12);
+    if (heavy) {
+      this.playBuffer('player_effort', this.sfxGain, 0.4, 0.95 + Math.random() * 0.1);
+    }
   }
 
   public playKick(heavy = false): void {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(heavy ? 175 : 230, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.18);
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 600;
-
-    gain.gain.setValueAtTime(heavy ? 0.42 : 0.28, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.22);
+    this.playBuffer('kick_impact', this.sfxGain, heavy ? 0.8 : 0.62, heavy ? 0.9 : 1.08);
+    this.playBuffer('player_effort', this.sfxGain, 0.38, 1.05);
   }
 
   public playPlayerHit(): void {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(110, now);
-    osc.frequency.exponentialRampToValueAtTime(35, now + 0.25);
-    gain.gain.setValueAtTime(0.5, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
-    osc.connect(gain);
-    gain.connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.28);
+    this.playBuffer('punch_heavy', this.sfxGain, 0.7, 0.75);
+    this.playBuffer('player_effort', this.sfxGain, 0.55, 0.78);
   }
 
   public playPowerSound(type: 'fire' | 'lightning' | 'explosion' | 'dash' | 'shield'): void {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime;
     if (type === 'lightning') {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(980, now);
-      osc.frequency.exponentialRampToValueAtTime(120, now + 0.28);
-      gain.gain.setValueAtTime(0.28, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.32);
+      this.playBuffer('thunder', this.sfxGain, 0.68, 1.15, true);
     } else if (type === 'explosion') {
-      const buf = this.createNoiseBuffer(0.6);
-      if (!buf) return;
-      const src = this.ctx.createBufferSource();
-      src.buffer = buf;
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(420, now);
-      filter.frequency.exponentialRampToValueAtTime(70, now + 0.55);
-      const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.65, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.sfxGain);
-      src.start(now);
+      this.playBuffer('boss_drum', this.sfxGain, 0.75, 0.95, true);
     } else if (type === 'fire') {
-      const buf = this.createNoiseBuffer(0.35);
-      if (!buf) return;
-      const src = this.ctx.createBufferSource();
-      src.buffer = buf;
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = 720;
-      const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.35, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.sfxGain);
-      src.start(now);
+      this.playBuffer('boss_intro', this.sfxGain, 0.55, 1.35, true);
+    } else if (type === 'dash') {
+      this.playBuffer('punch_fast', this.sfxGain, 0.55, 0.7, true);
     } else {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(type === 'dash' ? 620 : 320, now);
-      osc.frequency.exponentialRampToValueAtTime(type === 'dash' ? 180 : 640, now + 0.25);
-      gain.gain.setValueAtTime(0.28, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.27);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.28);
+      this.playBuffer('horror_ambience', this.sfxGain, 0.45, 1.4, true);
     }
   }
 
   public playEnemyScream(pos: THREE.Vector3, isGhost = true): void {
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
+    if (!this.ctx || this.activeGhostVoices >= 5) return;
+    this.activeGhostVoices++;
+    window.setTimeout(() => {
+      this.activeGhostVoices = Math.max(0, this.activeGhostVoices - 1);
+    }, 1100);
+
     const dest = this.createPositionalDestination(pos);
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = isGhost ? 'sine' : 'sawtooth';
-    osc.frequency.setValueAtTime(isGhost ? 680 : 140, now);
-    osc.frequency.exponentialRampToValueAtTime(isGhost ? 340 : 75, now + 0.45);
-    gain.gain.setValueAtTime(0.22, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
-    osc.connect(gain);
-    gain.connect(dest);
-    osc.start(now);
-    osc.stop(now + 0.5);
+    const key: SoundKey = isGhost
+      ? Math.random() < 0.5
+        ? 'ghost_scream'
+        : 'ghost_breath'
+      : Math.random() < 0.5
+        ? 'ghost_growl'
+        : 'creature_breath';
+    this.playBuffer(key, dest, 0.62, 0.88 + Math.random() * 0.24, true);
   }
 
   public playEnemyDeath(pos: THREE.Vector3): void {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime;
     const dest = this.createPositionalDestination(pos);
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(220, now);
-    osc.frequency.exponentialRampToValueAtTime(45, now + 0.55);
-    gain.gain.setValueAtTime(0.32, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
-    osc.connect(gain);
-    gain.connect(dest);
-    osc.start(now);
-    osc.stop(now + 0.58);
+    this.playBuffer('ghost_hit', dest, 0.72, 0.85, true);
   }
 
   public playBossIntro(): void {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    [55, 82.4, 110].forEach((freq) => {
-      if (!this.ctx) return;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(freq, now);
-      osc.frequency.linearRampToValueAtTime(freq * 0.92, now + 1.8);
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 380;
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.24, now + 0.25);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 2.0);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 2.05);
-    });
+    this.playBuffer('boss_intro', this.sfxGain, 0.85, 1.0, true);
+    this.playBuffer('boss_roar', this.ghostVoicesGain, 0.78, 0.92, true);
   }
 
   public startBossMusic(): void {
     this.stopBossMusic();
+    this.inBossFight = true;
     if (!this.ctx) return;
-    const notes = [55, 55, 65.4, 55, 73.4, 65.4, 61.7, 49];
-    this.bossMusicStep = 0;
+    // Smoothly intensify gameplay BGM during boss battle
+    if (this.gameplayBgmGain) {
+      this.gameplayBgmGain.gain.setTargetAtTime(0.58, this.ctx.currentTime, 0.6);
+    }
+    this.playBuffer('boss_drum', this.musicGain, 0.45, 1.0, false);
     this.bossMusicTimer = window.setInterval(() => {
       if (!this.ctx || this.ctx.state !== 'running') return;
-      const now = this.ctx.currentTime;
-      const freq = notes[this.bossMusicStep % notes.length];
-      this.bossMusicStep++;
-
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(freq, now);
-
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 260;
-
-      gain.gain.setValueAtTime(0.18, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.musicGain);
-      osc.start(now);
-      osc.stop(now + 0.3);
-    }, 300);
+      this.playBuffer('boss_drum', this.musicGain, 0.42, 0.98 + Math.random() * 0.05, false);
+    }, 2800);
   }
 
   public stopBossMusic(): void {
+    this.inBossFight = false;
+    if (this.gameplayBgmGain && this.ctx) {
+      this.gameplayBgmGain.gain.setTargetAtTime(0.42, this.ctx.currentTime, 0.6);
+    }
     if (this.bossMusicTimer !== null) {
       clearInterval(this.bossMusicTimer);
       this.bossMusicTimer = null;

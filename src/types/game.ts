@@ -35,6 +35,7 @@ export type FistId =
 export type EnemyType =
   | 'shadow_ghost'
   | 'screamer'
+  | 'crawler'
   | 'phantom_warrior'
   | 'blood_wraith'
   | 'soul_reaper';
@@ -120,6 +121,7 @@ export interface AudioSettings {
   music: number;
   ambience: number;
   sfx: number;
+  ghostVoices: number;
 }
 
 export interface SaveData {

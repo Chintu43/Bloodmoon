@@ -589,8 +589,13 @@ export class Player {
           nextAnim = 'block';
         } else {
           const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-          if (horizSpeed > 6.2) nextAnim = 'run';
-          else if (horizSpeed > 0.6) nextAnim = 'walk';
+          if (horizSpeed > 6.2) {
+            nextAnim = 'run';
+            this.audio.playFootstep(true);
+          } else if (horizSpeed > 0.6) {
+            nextAnim = 'walk';
+            this.audio.playFootstep(false);
+          }
         }
         this.model.playAnim(nextAnim, 0.12);
       }

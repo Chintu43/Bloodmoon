@@ -155,7 +155,7 @@ export class UIManager {
     });
 
     // Audio Sliders
-    const bindSlider = (id: string, valId: string, key: 'music' | 'ambience' | 'sfx') => {
+    const bindSlider = (id: string, valId: string, key: 'music' | 'ambience' | 'sfx' | 'ghostVoices') => {
       const input = document.getElementById(id) as HTMLInputElement;
       const label = document.getElementById(valId)!;
       input.addEventListener('input', () => {
@@ -168,6 +168,7 @@ export class UIManager {
     bindSlider('vol-music', 'vol-music-val', 'music');
     bindSlider('vol-ambience', 'vol-ambience-val', 'ambience');
     bindSlider('vol-sfx', 'vol-sfx-val', 'sfx');
+    bindSlider('vol-ghosts', 'vol-ghosts-val', 'ghostVoices');
 
     // Mobile action buttons
     const bindMobile = (id: string, act: 'punch' | 'kick' | 'jump' | 'dodge' | 'special') => {
@@ -313,6 +314,9 @@ export class UIManager {
     document.getElementById('vol-ambience-val')!.textContent = `${Math.round(this.saveData.audio.ambience * 100)}%`;
     (document.getElementById('vol-sfx') as HTMLInputElement).value = String(Math.round(this.saveData.audio.sfx * 100));
     document.getElementById('vol-sfx-val')!.textContent = `${Math.round(this.saveData.audio.sfx * 100)}%`;
+    const gv = Math.round((this.saveData.audio.ghostVoices ?? 0.85) * 100);
+    (document.getElementById('vol-ghosts') as HTMLInputElement).value = String(gv);
+    document.getElementById('vol-ghosts-val')!.textContent = `${gv}%`;
   }
 
   public showScreen(name: ScreenName): void {

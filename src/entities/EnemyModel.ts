@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { EnemyType } from '../types/game';
+import { modelCache } from '../assets/ModelLoader';
 
 export type EnemyAnimName = 'idle' | 'move' | 'attack' | 'hit' | 'death';
 
@@ -8,6 +9,10 @@ export class EnemyModel {
   public mixer: THREE.AnimationMixer;
   public actions: Record<EnemyAnimName, THREE.AnimationAction>;
   public currentAnim: EnemyAnimName = 'idle';
+  public isGlbLoaded = false;
+
+  private fallbackGroup = new THREE.Group();
+  private glbMaterials: THREE.MeshStandardMaterial[] = [];
   private disposables: Array<{ dispose: () => void }> = [];
   private bodyMat: THREE.MeshStandardMaterial;
   private shroudMat: THREE.MeshStandardMaterial;
@@ -17,11 +22,12 @@ export class EnemyModel {
 
   constructor(type: EnemyType, scale = 1, accentColor?: string, isBoss = false) {
     const palette: Record<EnemyType, { skin: string; glow: string; cloth: string; eye: string }> = {
-      shadow_ghost: { skin: '#4b5563', glow: '#64748b', cloth: '#1e2430', eye: '#a5f3fc' },
-      screamer: { skin: '#cbd5e1', glow: '#c084fc', cloth: '#2e1b3b', eye: '#f0abfc' },
+      shadow_ghost: { skin: '#6b7280', glow: '#64748b', cloth: '#181c24', eye: '#a5f3fc' },
+      screamer: { skin: '#d1d5db', glow: '#c084fc', cloth: '#25172e', eye: '#f0abfc' },
+      crawler: { skin: '#78716c', glow: '#a3e635', cloth: '#1c1917', eye: '#fef08a' },
       phantom_warrior: { skin: '#64748b', glow: '#38bdf8', cloth: '#1e293b', eye: '#7dd3fc' },
-      blood_wraith: { skin: '#7f1d1d', glow: '#ef4444', cloth: '#2a080c', eye: '#ff3b45' },
-      soul_reaper: { skin: '#334155', glow: '#a855f7', cloth: '#0f0a18', eye: '#ff2e3a' }
+      blood_wraith: { skin: '#881337', glow: '#ef4444', cloth: '#26070b', eye: '#ff3b45' },
+      soul_reaper: { skin: '#475569', glow: '#a855f7', cloth: '#0f0a18', eye: '#ff2e3a' }
     };
 
     const pal = palette[type];
@@ -88,11 +94,16 @@ export class EnemyModel {
     const makeLathe = (pts: Array<[number, number]>, segs = 12) =>
       new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), segs);
 
-    // Floating Humanoid Root
+    // Floating / Crawling Humanoid Root inside fallbackGroup
+    this.root.add(this.fallbackGroup);
+    const isCrawler = type === 'crawler';
     const body = new THREE.Group();
     body.name = 'body';
-    body.position.set(0, 1.15, 0);
-    this.root.add(body);
+    body.position.set(0, isCrawler ? 0.52 : type === 'soul_reaper' ? 1.32 : 1.15, 0);
+    if (isCrawler) {
+      body.rotation.x = 1.05; // hunched crawling posture close to the forest floor
+    }
+    this.fallbackGroup.add(body);
 
     // Gaunt Human Ribcage & Torso
     const torsoGeo = makeLathe([
@@ -207,54 +218,210 @@ export class EnemyModel {
     this.root.add(glowRing);
 
     this.root.scale.setScalar(scale);
-    this.mixer = new THREE.AnimationMixer(this.root);
+    this.mixer = new THREE.AnimationMixer(this.fallbackGroup);
     this.actions = this.buildClips(body.position.y);
     this.actions.idle.play();
+    this.loadRealGlbEnemy(type, pal.skin, mainGlow, isBoss);
+  }
+
+  private async loadRealGlbEnemy(
+    type: EnemyType,
+    skinHex: string,
+    glowHex: string,
+    isBoss: boolean
+  ): Promise<void> {
+    const url =
+      type === 'screamer'
+        ? '/models/vinish_woman.glb'
+        : type === 'shadow_ghost' || type === 'phantom_warrior'
+          ? '/models/vinish_man.glb'
+          : '/models/scary_monster.glb';
+
+    try {
+      const { scene, animations } = await modelCache.instantiate(url);
+      const box = new THREE.Box3().setFromObject(scene);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const targetH = type === 'crawler' ? 1.15 : type === 'soul_reaper' ? 2.05 : 1.82;
+      const s = size.y > 0.01 ? targetH / size.y : 1;
+      scene.scale.setScalar(s);
+
+      const scaledBox = new THREE.Box3().setFromObject(scene);
+      scene.position.y -= scaledBox.min.y;
+      if (type === 'crawler') {
+        scene.rotation.x = 0.72;
+        scene.position.y += 0.22;
+      } else if (type === 'soul_reaper') {
+        scene.position.y += 0.35;
+      }
+
+      const isSpectral = type === 'shadow_ghost' || type === 'screamer';
+      const tint = new THREE.Color(skinHex);
+      const emissiveTint = new THREE.Color(glowHex).multiplyScalar(isBoss ? 0.42 : 0.28);
+
+      scene.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          const orig = mesh.material as THREE.MeshStandardMaterial;
+          const mat = orig && orig.isMeshStandardMaterial ? orig.clone() : new THREE.MeshStandardMaterial();
+          mat.color.lerp(tint, 0.55);
+          mat.emissive.copy(emissiveTint);
+          mat.roughness = isSpectral ? 0.45 : 0.68;
+          if (isSpectral) {
+            mat.transparent = true;
+            mat.opacity = 0.86;
+          }
+          mesh.material = mat;
+          this.glbMaterials.push(mat);
+          this.disposables.push(mat);
+        }
+      });
+
+      this.fallbackGroup.visible = false;
+      this.root.add(scene);
+
+      // Wrap in a pivot group for monster whole-body animations when no skeleton clips exist
+      this.mixer.stopAllAction();
+      this.mixer = new THREE.AnimationMixer(scene);
+      this.actions = this.buildGlbEnemyClips(scene, animations);
+      this.actions[this.currentAnim]?.play();
+      this.isGlbLoaded = true;
+    } catch {
+      // Keep procedural fallback if GLB load fails
+    }
+  }
+
+  private buildGlbEnemyClips(
+    scene: THREE.Object3D,
+    nativeClips: THREE.AnimationClip[]
+  ): Record<EnemyAnimName, THREE.AnimationAction> {
+    const hasRigBones = Boolean(scene.getObjectByName('Hips'));
+    const findNative = (name: string) =>
+      nativeClips.find((c) => c.name.toLowerCase() === name.toLowerCase());
+
+    const idleClip = findNative('Idle');
+    const walkClip = findNative('Walk') || findNative('Run');
+
+    const idle = idleClip
+      ? this.mixer.clipAction(idleClip)
+      : this.makeClip('idle', 1.8, [
+          this.pTrack('.', [0, 0.9, 1.8], [[0, scene.position.y, 0], [0, scene.position.y + 0.14, 0], [0, scene.position.y, 0]]),
+          this.qTrack('.', [0, 0.9, 1.8], [[0, -0.06, 0], [0, 0.06, 0], [0, -0.06, 0]])
+        ]);
+
+    const move = walkClip
+      ? this.mixer.clipAction(walkClip)
+      : this.makeClip('move', 0.7, [
+          this.pTrack('.', [0, 0.35, 0.7], [[0, scene.position.y, 0], [0, scene.position.y + 0.18, 0], [0, scene.position.y, 0]]),
+          this.qTrack('.', [0, 0.7], [[0.18, 0, 0], [0.18, 0, 0]])
+        ]);
+
+    const attack = hasRigBones
+      ? this.makeClip('attack', 0.55, [
+          this.qTrack('Spine', [0, 0.22, 0.55], [[-0.15, 0, 0], [0.4, 0, 0], [0, 0, 0]]),
+          this.qTrack('UpperArm_L', [0, 0.22, 0.55], [[-0.4, 0, 0.3], [-1.65, 0, 0.1], [-0.3, 0, 0.2]]),
+          this.qTrack('UpperArm_R', [0, 0.22, 0.55], [[-0.4, 0, -0.3], [-1.65, 0, -0.1], [-0.3, 0, -0.2]])
+        ], false)
+      : this.makeClip('attack', 0.55, [
+          this.qTrack('.', [0, 0.22, 0.55], [[-0.18, 0, 0], [0.42, 0, 0], [0, 0, 0]])
+        ], false);
+
+    const hit = hasRigBones
+      ? this.makeClip('hit', 0.3, [
+          this.qTrack('Spine', [0, 0.14, 0.3], [[0, 0, 0], [-0.42, 0.25, 0], [0, 0, 0]])
+        ], false)
+      : this.makeClip('hit', 0.3, [
+          this.qTrack('.', [0, 0.14, 0.3], [[0, 0, 0], [-0.35, 0.2, 0], [0, 0, 0]])
+        ], false);
+
+    const death = this.makeClip('death', 0.85, [
+      this.qTrack('.', [0, 0.85], [[0, 0, 0], [-1.45, 0.25, 0]])
+    ], false);
+
+    return { idle, move, attack, hit, death };
   }
 
   private createGhostFaceTexture(skinHex: string, eyeHex: string, isScreamer: boolean): THREE.CanvasTexture {
     const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
+    c.width = 512;
+    c.height = 512;
     const ctx = c.getContext('2d')!;
 
     ctx.fillStyle = skinHex;
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Decayed skin veins & blotches
+    for (let i = 0; i < 600; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(15, 12, 22, 0.14)' : 'rgba(220, 220, 235, 0.08)';
+      ctx.fillRect(Math.random() * 512, Math.random() * 512, 3, 3);
+    }
+    ctx.strokeStyle = 'rgba(25, 15, 30, 0.35)';
+    ctx.lineWidth = 2;
+    for (let v = 0; v < 14; v++) {
+      ctx.beginPath();
+      const vx = 120 + Math.random() * 270;
+      const vy = 120 + Math.random() * 270;
+      ctx.moveTo(vx, vy);
+      ctx.lineTo(vx + (Math.random() - 0.5) * 45, vy + (Math.random() - 0.5) * 45);
+      ctx.stroke();
+    }
 
     // Gaunt sunken cheekbones
-    ctx.fillStyle = 'rgba(10, 10, 18, 0.45)';
+    ctx.fillStyle = 'rgba(8, 8, 16, 0.52)';
     ctx.beginPath();
-    ctx.ellipse(90, 155, 18, 28, 0.2, 0, Math.PI * 2);
-    ctx.ellipse(166, 155, 18, 28, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(180, 310, 36, 56, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(332, 310, 36, 56, -0.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Deep dark hollow eye sockets
-    [102, 154].forEach((ex) => {
-      ctx.fillStyle = '#07050a';
+    // Deep dark hollow eye sockets + glowing irises
+    [204, 308].forEach((ex) => {
+      ctx.fillStyle = '#050308';
       ctx.beginPath();
-      ctx.ellipse(ex, 118, 15, 11, 0, 0, Math.PI * 2);
+      ctx.ellipse(ex, 236, 30, 22, 0, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = eyeHex;
       ctx.beginPath();
-      ctx.arc(ex, 118, 4.5, 0, Math.PI * 2);
+      ctx.arc(ex, 236, 9, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex, 236, 3, 0, Math.PI * 2);
       ctx.fill();
     });
 
     // Skeletal nasal cavity
-    ctx.fillStyle = '#0d0912';
+    ctx.fillStyle = '#0c0812';
     ctx.beginPath();
-    ctx.moveTo(128, 128);
-    ctx.lineTo(120, 148);
-    ctx.lineTo(136, 148);
+    ctx.moveTo(256, 256);
+    ctx.lineTo(240, 298);
+    ctx.lineTo(272, 298);
     ctx.closePath();
     ctx.fill();
 
-    // Distorted screaming or stitched mouth
-    ctx.fillStyle = '#050308';
+    // Distorted gaping mouth with jagged teeth
+    ctx.fillStyle = '#040206';
+    const mouthH = isScreamer ? 48 : 26;
     ctx.beginPath();
-    ctx.ellipse(128, 178, isScreamer ? 20 : 16, isScreamer ? 24 : 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(256, 356, isScreamer ? 42 : 34, mouthH, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    ctx.fillStyle = '#d6d3d1';
+    for (let t = -3; t <= 3; t++) {
+      const tx = 256 + t * 9;
+      ctx.beginPath();
+      ctx.moveTo(tx - 3, 356 - mouthH + 3);
+      ctx.lineTo(tx, 356 - mouthH + 14);
+      ctx.lineTo(tx + 3, 356 - mouthH + 3);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(tx - 3, 356 + mouthH - 3);
+      ctx.lineTo(tx, 356 + mouthH - 14);
+      ctx.lineTo(tx + 3, 356 + mouthH - 3);
+      ctx.fill();
+    }
 
     return new THREE.CanvasTexture(c);
   }
@@ -304,10 +471,11 @@ export class EnemyModel {
   }
 
   private buildClips(baseY: number): Record<EnemyAnimName, THREE.AnimationAction> {
-    const idle = this.makeClip('idle', 1.6, [
-      this.pTrack('body', [0, 0.8, 1.6], [[0, baseY, 0], [0, baseY + 0.14, 0], [0, baseY, 0]]),
-      this.qTrack('armL', [0, 0.8, 1.6], [[-0.25, 0, 0.18], [-0.45, 0, 0.28], [-0.25, 0, 0.18]]),
-      this.qTrack('armR', [0, 0.8, 1.6], [[-0.25, 0, -0.18], [-0.45, 0, -0.28], [-0.25, 0, -0.18]])
+    const idle = this.makeClip('idle', 2.0, [
+      this.pTrack('body', [0, 1.0, 2.0], [[0, baseY, 0], [0, baseY + 0.12, 0], [0, baseY, 0]]),
+      this.qTrack('head', [0, 0.7, 1.3, 2.0], [[0, 0, 0], [0.06, 0.14, -0.08], [-0.04, -0.12, 0.08], [0, 0, 0]]),
+      this.qTrack('armL', [0, 1.0, 2.0], [[-0.25, 0, 0.18], [-0.42, 0, 0.26], [-0.25, 0, 0.18]]),
+      this.qTrack('armR', [0, 1.0, 2.0], [[-0.25, 0, -0.18], [-0.42, 0, -0.26], [-0.25, 0, -0.18]])
     ]);
 
     const move = this.makeClip('move', 0.75, [
@@ -349,6 +517,7 @@ export class EnemyModel {
   public triggerHitFlash(): void {
     this.hitFlashTimer = 0.14;
     this.bodyMat.emissive.set('#ffffff');
+    this.glbMaterials.forEach((m) => m.emissive.set('#ffffff'));
   }
 
   public update(dt: number): void {
@@ -361,6 +530,7 @@ export class EnemyModel {
       this.hitFlashTimer -= dt;
       if (this.hitFlashTimer <= 0) {
         this.bodyMat.emissive.copy(this.baseEmissive);
+        this.glbMaterials.forEach((m) => m.emissive.copy(this.baseEmissive));
       }
     }
   }

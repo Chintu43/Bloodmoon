@@ -63,6 +63,7 @@ export class Enemy {
     const stats: Record<EnemyType, { hp: number; dmg: number; spd: number; range: number; detect: number }> = {
       shadow_ghost: { hp: 65, dmg: 10, spd: 4.5, range: 2.3, detect: 30 },
       screamer: { hp: 75, dmg: 12, spd: 4.7, range: 2.6, detect: 32 },
+      crawler: { hp: 70, dmg: 11, spd: 5.8, range: 2.1, detect: 28 },
       phantom_warrior: { hp: 115, dmg: 15, spd: 4.2, range: 2.5, detect: 32 },
       blood_wraith: { hp: 130, dmg: 17, spd: 4.4, range: 2.6, detect: 34 },
       soul_reaper: { hp: 160, dmg: 20, spd: 4.9, range: 3.1, detect: 36 }
@@ -72,6 +73,7 @@ export class Enemy {
     const displayNames: Record<EnemyType, string> = {
       shadow_ghost: 'SHADOW GHOST',
       screamer: 'SCREAMER',
+      crawler: 'FOREST CRAWLER',
       phantom_warrior: 'PHANTOM WARRIOR',
       blood_wraith: 'BLOOD WRAITH',
       soul_reaper: 'SOUL REAPER'
