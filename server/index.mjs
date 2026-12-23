@@ -111,13 +111,28 @@ const server = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
   }
-  if (req.url === '/health') {
+
+  let pathname = '/';
+  try {
+    pathname = new URL(req.url || '/', 'http://localhost').pathname.replace(/\/+$/, '') || '/';
+  } catch {
+    pathname = '/';
+  }
+
+  if (pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, rooms: rooms.size, uptime: Math.round(process.uptime()) }));
     return;
   }
-  res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end('BLOOD MOON: GHOST WARRIORS Co-Op Server');
+
+  if (pathname === '/') {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('BLOOD MOON: GHOST WARRIORS Co-Op Server');
+    return;
+  }
+
+  res.writeHead(404, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ ok: false, error: 'Not Found' }));
 });
 
 const wss = new WebSocketServer({
