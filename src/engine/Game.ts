@@ -1,13 +1,12 @@
 import * as THREE from 'three';
 import { LEVELS } from '../data/levels';
 import { POWERS } from '../data/powers';
-import { getWeaponForLevel, WEAPONS } from '../data/weapons';
 import { modelCache } from '../assets/ModelLoader';
 import { AudioManager } from '../audio/AudioManager';
 import { Terrain } from '../world/Terrain';
 import { ForestEnvironment } from '../world/ForestEnvironment';
 import { VFXManager } from '../combat/VFXManager';
-import { evaluateAndGrantRewards } from '../combat/Progression';
+import { evaluateAndGrantRewards, isPlayWithFriendsUnlocked, reconcileProgression } from '../combat/Progression';
 import { CoopClient, CoopEnemyInit, CoopPlayerInit } from '../net/CoopClient';
 import { Player } from '../entities/Player';
 import { WarriorModel, WarriorAnimName } from '../entities/WarriorModel';
@@ -116,8 +115,11 @@ export class Game {
         this.saveProgress();
       },
       onSwitchWeapon: () => this.cycleWeapon(),
+      onEquipQuickSlot: (slotIdx) => this.equipQuickSlot(slotIdx),
+      onSelectWeapon: (weaponId) => this.selectWeaponAndSlot(weaponId),
       onWeaponsChanged: () => {
         this.player.setWeapon(this.saveData.activeWeapon);
+        this.ui.refreshMobileWeaponBar();
         this.saveProgress();
       },
       onCreateRoom: (lvl) => this.createCoopRoom(lvl),
@@ -159,27 +161,19 @@ export class Game {
         const equippedPower = parsed.equippedPower && unlockedPowers.includes(parsed.equippedPower)
           ? parsed.equippedPower
           : unlockedPowers[0];
-        const unlockedWeapons = Array.isArray(parsed.unlockedWeapons) && parsed.unlockedWeapons.length
-          ? (parsed.unlockedWeapons as WeaponId[])
-          : (['katana'] as WeaponId[]);
-        if (!unlockedWeapons.includes('katana')) unlockedWeapons.unshift('katana');
-        const equippedWeapons = Array.isArray(parsed.equippedWeapons) && parsed.equippedWeapons.length
-          ? (parsed.equippedWeapons as WeaponId[])
-          : ([unlockedWeapons[0]] as WeaponId[]);
-        const activeWeapon = parsed.activeWeapon && unlockedWeapons.includes(parsed.activeWeapon)
-          ? parsed.activeWeapon
-          : equippedWeapons[0];
+        const highestUnlockedLevel = Math.max(1, Math.min(10, parsed.highestUnlockedLevel || 1));
+        const completedLevels = Array.isArray(parsed.completedLevels) ? parsed.completedLevels : [];
 
-        return {
-          highestUnlockedLevel: Math.max(1, Math.min(10, parsed.highestUnlockedLevel || 1)),
-          completedLevels: Array.isArray(parsed.completedLevels) ? parsed.completedLevels : [],
+        const migrated: SaveData = {
+          highestUnlockedLevel,
+          completedLevels,
           unlockedPowers,
           equippedPower,
           unlockedFists: Array.isArray(parsed.unlockedFists) ? parsed.unlockedFists : [],
           equippedFist: parsed.equippedFist ?? null,
-          unlockedWeapons,
-          equippedWeapons,
-          activeWeapon,
+          unlockedWeapons: Array.isArray(parsed.unlockedWeapons) ? (parsed.unlockedWeapons as WeaponId[]) : ['katana'],
+          equippedWeapons: Array.isArray(parsed.equippedWeapons) ? (parsed.equippedWeapons as WeaponId[]) : ['katana'],
+          activeWeapon: (parsed.activeWeapon as WeaponId) || 'katana',
           shotgunAmmo: typeof parsed.shotgunAmmo === 'number' ? parsed.shotgunAmmo : 6,
           shotgunReserve: typeof parsed.shotgunReserve === 'number' ? parsed.shotgunReserve : 12,
           bestScore: parsed.bestScore || 0,
@@ -193,6 +187,8 @@ export class Game {
             ghostVoices: parsed.audio?.ghostVoices ?? 0.85
           }
         };
+        reconcileProgression(migrated);
+        return migrated;
       }
     } catch {
       // Ignore storage errors
@@ -265,6 +261,11 @@ export class Game {
         this.activateSelectedPower();
       } else if (e.code === 'KeyR') {
         this.cycleWeapon();
+      } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
+        const slotIdx = Number(e.code.replace('Digit', '')) - 1;
+        this.equipQuickSlot(slotIdx);
+      } else if (e.code === 'Digit4') {
+        this.ui.toggleWeaponDrawer();
       } else if (e.code === 'Tab') {
         e.preventDefault();
         this.cyclePower();
@@ -285,6 +286,10 @@ export class Game {
 
     const canvas = this.renderer.domElement;
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('wheel', (e) => {
+      if (this.gameState !== 'playing') return;
+      this.cycleAllUnlockedWeapons(e.deltaY > 0 ? 1 : -1);
+    }, { passive: true });
 
     canvas.addEventListener('mousedown', (e) => {
       if (this.gameState !== 'playing') return;
@@ -385,6 +390,40 @@ export class Game {
     else if (act === 'blockEnd') this.mobileBlockHeld = false;
   }
 
+  private equipQuickSlot(slotIdx: number): void {
+    const wId = this.saveData.equippedWeapons[slotIdx];
+    if (!wId || !this.saveData.unlockedWeapons.includes(wId)) return;
+    this.player.setWeapon(wId);
+    this.saveData.activeWeapon = wId;
+    this.ui.refreshMobileWeaponBar();
+    this.saveProgress();
+  }
+
+  private selectWeaponAndSlot(weaponId: WeaponId): void {
+    if (!this.saveData.unlockedWeapons.includes(weaponId)) return;
+    const slots = this.saveData.equippedWeapons;
+    if (!slots.includes(weaponId)) {
+      if (slots.length < 3) {
+        slots.push(weaponId);
+      } else {
+        const activeIdx = Math.max(0, slots.indexOf(this.saveData.activeWeapon));
+        slots[activeIdx] = weaponId;
+      }
+    }
+    this.player.setWeapon(weaponId);
+    this.saveData.activeWeapon = weaponId;
+    this.ui.refreshMobileWeaponBar();
+    this.saveProgress();
+  }
+
+  private cycleAllUnlockedWeapons(dir = 1): void {
+    const list = this.saveData.unlockedWeapons;
+    if (list.length <= 1) return;
+    const idx = list.indexOf(this.player.activeWeapon);
+    const next = list[(idx + dir + list.length) % list.length];
+    this.selectWeaponAndSlot(next);
+  }
+
   private cycleWeapon(): void {
     const list = this.saveData.equippedWeapons.length > 0 ? this.saveData.equippedWeapons : this.saveData.unlockedWeapons;
     if (list.length <= 1) return;
@@ -392,6 +431,7 @@ export class Game {
     const next = list[(idx + 1) % list.length];
     this.player.setWeapon(next);
     this.saveData.activeWeapon = next;
+    this.ui.refreshMobileWeaponBar();
     this.saveProgress();
   }
 
@@ -402,15 +442,21 @@ export class Game {
       'katana';
     this.player.setWeapon(fallback);
     this.saveData.activeWeapon = fallback;
+    this.ui.refreshMobileWeaponBar();
     this.saveProgress();
   }
 
   private async createCoopRoom(level: number): Promise<void> {
+    if (!isPlayWithFriendsUnlocked(this.saveData)) {
+      this.ui.showCoopMenuError('Complete Level 5 to unlock Play With Friends.');
+      return;
+    }
     try {
       await this.coopClient.connect();
       this.coopClient.send({
         type: 'create_room',
         level,
+        completedLevels: this.saveData.completedLevels,
         weapon: this.saveData.activeWeapon,
         fist: this.saveData.equippedFist
       });
@@ -420,6 +466,10 @@ export class Game {
   }
 
   private async joinCoopRoom(code: string): Promise<void> {
+    if (!isPlayWithFriendsUnlocked(this.saveData)) {
+      this.ui.showJoinError('Complete Level 5 to unlock Play With Friends.');
+      return;
+    }
     if (!code || code.length < 4) {
       this.ui.showJoinError('Invalid room code. Please check and try again.');
       return;
@@ -429,6 +479,7 @@ export class Game {
       this.coopClient.send({
         type: 'join_room',
         code,
+        completedLevels: this.saveData.completedLevels,
         weapon: this.saveData.activeWeapon,
         fist: this.saveData.equippedFist
       });
@@ -588,6 +639,7 @@ export class Game {
 
     this.gameState = 'playing';
     this.ui.rebuildPowerHotbar(this.player);
+    this.ui.refreshMobileWeaponBar();
     this.ui.showScreen('none');
   }
 
@@ -659,6 +711,7 @@ export class Game {
     this.gameState = 'playing';
 
     this.ui.rebuildPowerHotbar(this.player);
+    this.ui.refreshMobileWeaponBar();
     this.ui.showScreen('none');
     this.spawnCurrentWave();
   }
@@ -1035,15 +1088,11 @@ export class Game {
       } else if (!this.bossSpawned) {
         this.spawnBoss();
       } else {
-        // Level Completed! Evaluate performance & grant rewards + unlock next weapon
+        // Level Completed! Evaluate performance & grant rewards + authoritative weapon unlock
         this.gameState = 'ended';
         document.exitPointerLock?.();
         this.audio.stopGameplayMusic();
 
-        const nextWeapon = getWeaponForLevel(Math.min(10, cfg.level + 1));
-        if (!this.saveData.unlockedWeapons.includes(nextWeapon.id)) {
-          this.saveData.unlockedWeapons.push(nextWeapon.id);
-        }
         this.saveData.shotgunAmmo = this.player.shotgunAmmo;
         this.saveData.shotgunReserve = this.player.shotgunReserve;
 

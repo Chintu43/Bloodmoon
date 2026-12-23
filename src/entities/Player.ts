@@ -217,7 +217,17 @@ export class Player {
     this.comboResetTimer = 1.1;
     const speedScale = 1 / (wDef?.speedMult ?? 1);
 
-    if (this.comboStep === 0) {
+    // Distinct weapon attack cadence & animation selection
+    if (this.activeWeapon === 'battle_axe' || this.activeWeapon === 'war_hammer') {
+      this.startAttack('heavyPunch', 0.52 * speedScale);
+      this.comboStep = (this.comboStep + 1) % 2;
+    } else if (this.activeWeapon === 'spear') {
+      this.startAttack(this.comboStep % 2 === 0 ? 'rightPunch' : 'heavyPunch', 0.38 * speedScale);
+      this.comboStep = (this.comboStep + 1) % 2;
+    } else if (this.activeWeapon === 'scythe' || this.activeWeapon === 'blood_moon_blade') {
+      this.startAttack(this.comboStep === 2 ? 'heavyPunch' : 'rightPunch', 0.44 * speedScale);
+      this.comboStep = (this.comboStep + 1) % 3;
+    } else if (this.comboStep === 0) {
       this.startAttack('leftPunch', 0.34 * speedScale);
       this.comboStep = 1;
     } else if (this.comboStep === 1) {

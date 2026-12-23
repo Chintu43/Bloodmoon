@@ -119,6 +119,11 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'create_room') {
+      const completed = Array.isArray(msg.completedLevels) ? msg.completedLevels : [];
+      if (!completed.includes(5)) {
+        send(ws, { type: 'join_error', code: 'LEVEL_5_REQUIRED', message: 'Complete Level 5 to unlock Play With Friends.' });
+        return;
+      }
       const code = generateRoomCode();
       const level = Math.max(1, Math.min(10, Number(msg.level) || 5));
       const room = {
@@ -151,6 +156,11 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'join_room') {
+      const completed = Array.isArray(msg.completedLevels) ? msg.completedLevels : [];
+      if (!completed.includes(5)) {
+        send(ws, { type: 'join_error', code: 'LEVEL_5_REQUIRED', message: 'Complete Level 5 to unlock Play With Friends.' });
+        return;
+      }
       const code = String(msg.code || '').trim().toUpperCase();
       const room = rooms.get(code);
       if (!room) {

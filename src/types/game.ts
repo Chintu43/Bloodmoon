@@ -41,6 +41,7 @@ export interface WeaponDef {
   id: WeaponId;
   unlockLevel: number;
   name: string;
+  shortName: string;
   type: 'Melee' | 'Firearm' | 'Legendary Melee';
   icon: string;
   color: string;

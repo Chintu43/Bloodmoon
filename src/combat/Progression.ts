@@ -1,12 +1,68 @@
 import { POWERS } from '../data/powers';
+import { WEAPONS } from '../data/weapons';
 import {
   CombatTelemetry,
   FistId,
   PerformanceGrade,
   PerformanceResult,
   PowerId,
-  SaveData
+  SaveData,
+  WeaponId
 } from '../types/game';
+
+/**
+ * Authoritative progression helpers — single source of truth for:
+ * - Weapon unlocks
+ * - Play With Friends access
+ * - Level completion & save migration
+ */
+export function getUnlockedWeaponsForCompleted(completedLevels: number[]): WeaponId[] {
+  const completedSet = new Set(completedLevels);
+  return WEAPONS.filter((w) => w.unlockLevel === 1 || completedSet.has(w.unlockLevel)).map((w) => w.id);
+}
+
+export function isPlayWithFriendsUnlocked(save: Pick<SaveData, 'completedLevels'>): boolean {
+  return Array.isArray(save.completedLevels) && save.completedLevels.includes(5);
+}
+
+export function reconcileProgression(save: SaveData): SaveData {
+  // Sanitize completedLevels to unique valid integers 1..10
+  const validCompleted = Array.from(
+    new Set(
+      (Array.isArray(save.completedLevels) ? save.completedLevels : [])
+        .map((n) => Math.floor(Number(n)))
+        .filter((n) => n >= 1 && n <= 10)
+    )
+  ).sort((a, b) => a - b);
+
+  // Legacy save migration: only if completedLevels is missing/empty while highestUnlockedLevel > 1
+  if (validCompleted.length === 0 && save.highestUnlockedLevel > 1) {
+    const inferredMax = Math.min(9, save.highestUnlockedLevel - 1);
+    for (let lvl = 1; lvl <= inferredMax; lvl++) {
+      validCompleted.push(lvl);
+    }
+  }
+
+  save.completedLevels = validCompleted;
+  const maxCompleted = validCompleted.length > 0 ? Math.max(...validCompleted) : 0;
+  save.highestUnlockedLevel = Math.max(1, Math.min(10, Math.max(save.highestUnlockedLevel || 1, Math.min(10, maxCompleted + 1))));
+
+  // Strictly recalculate unlockedWeapons from verified completedLevels (removes invalid old unlocks)
+  const unlockedWeapons = getUnlockedWeaponsForCompleted(validCompleted);
+  save.unlockedWeapons = unlockedWeapons;
+
+  // Sanitize quick-slot equippedWeapons (max 3) & activeWeapon
+  const validEquipped = (Array.isArray(save.equippedWeapons) ? save.equippedWeapons : [])
+    .filter((id) => unlockedWeapons.includes(id))
+    .slice(0, 3);
+  if (validEquipped.length === 0) {
+    validEquipped.push('katana');
+  }
+  save.equippedWeapons = validEquipped;
+  save.activeWeapon = unlockedWeapons.includes(save.activeWeapon) ? save.activeWeapon : validEquipped[0];
+
+  return save;
+}
 
 export interface LevelRewardResult {
   performance: PerformanceResult;
@@ -158,6 +214,7 @@ export function evaluateAndGrantRewards(
   if (telemetry.level >= save.highestUnlockedLevel && telemetry.level < 10) {
     save.highestUnlockedLevel = telemetry.level + 1;
   }
+  reconcileProgression(save);
 
   return {
     performance,

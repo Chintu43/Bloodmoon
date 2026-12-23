@@ -49,18 +49,27 @@
       </div>
     </div>
 
-    <!-- Active Power, Weapon Bar & Controls -->
+    <!-- Active Power, Weapon Quick-Slots & Controls -->
     <div class="hud-bottom-center">
       <div class="weapon-hud-pill" id="weapon-hud-pill">
-        <span id="weapon-hud-icon">⚔️</span>
+        <img id="weapon-hud-thumb" class="weapon-hud-thumb" alt="Weapon" />
         <span id="weapon-hud-name">Katana</span>
         <span id="weapon-hud-ammo" class="hidden">6 / 12</span>
-        <button id="btn-switch-weapon" class="weapon-switch-btn" title="Switch Weapon (R)">⇄</button>
+        <button id="btn-switch-weapon" class="weapon-switch-btn" title="Cycle Weapon (Mouse Wheel / R)">⇄</button>
       </div>
       <div id="power-hotbar" class="power-hotbar"></div>
       <div class="hud-controls-hint" id="pc-hint">
-        LMB: Attack • RMB: Kick • R: Switch Weapon • E: Power • Q: Dodge • F: Block • Space: Jump • Shift: Run
+        LMB: Attack • RMB: Kick • 1-3: Quick Weapons • 4: More • Wheel: Cycle • E: Power • Q: Dodge • F: Block
       </div>
+    </div>
+
+    <!-- In-Game Weapon Selection Drawer (Opened by MORE / Key 4) -->
+    <div id="weapon-drawer" class="weapon-drawer hidden">
+      <div class="weapon-drawer-head">
+        <span>SELECT WEAPON</span>
+        <button id="btn-close-weapon-drawer" class="btn-opt">✕</button>
+      </div>
+      <div id="weapon-drawer-list" class="weapon-drawer-list"></div>
     </div>
 
     <!-- Co-Op Compact HUD -->
@@ -91,13 +100,21 @@
           <div id="joystick-stick" class="joystick-stick"></div>
         </div>
       </div>
-      <div class="mobile-action-pad">
-        <button id="m-btn-special" class="m-btn m-btn-special">POWER</button>
-        <button id="m-btn-punch" class="m-btn m-btn-punch">PUNCH</button>
-        <button id="m-btn-kick" class="m-btn m-btn-kick">KICK</button>
-        <button id="m-btn-jump" class="m-btn m-btn-small">JUMP</button>
-        <button id="m-btn-dodge" class="m-btn m-btn-small">DODGE</button>
-        <button id="m-btn-block" class="m-btn m-btn-small">BLOCK</button>
+      <div class="mobile-right-cluster">
+        <div class="mobile-weapon-bar" id="mobile-weapon-bar">
+          <button id="m-wpn-0" class="m-wpn-btn"></button>
+          <button id="m-wpn-1" class="m-wpn-btn"></button>
+          <button id="m-wpn-2" class="m-wpn-btn"></button>
+          <button id="m-wpn-more" class="m-wpn-btn m-wpn-more">MORE</button>
+        </div>
+        <div class="mobile-action-pad">
+          <button id="m-btn-special" class="m-btn m-btn-special">POWER</button>
+          <button id="m-btn-punch" class="m-btn m-btn-punch">PUNCH</button>
+          <button id="m-btn-kick" class="m-btn m-btn-kick">KICK</button>
+          <button id="m-btn-jump" class="m-btn m-btn-small">JUMP</button>
+          <button id="m-btn-dodge" class="m-btn m-btn-small">DODGE</button>
+          <button id="m-btn-block" class="m-btn m-btn-small">BLOCK</button>
+        </div>
       </div>
     </div>
   </div>
@@ -113,7 +130,7 @@
         <button id="btn-play" class="btn btn-primary">PLAY CAMPAIGN</button>
         <button id="btn-coop" class="btn btn-coop">
           <span id="btn-coop-label">🔒 PLAY WITH FRIENDS</span>
-          <span id="btn-coop-sub" class="btn-coop-sub">Unlock Play With Friends by reaching Level 5.</span>
+          <span id="btn-coop-sub" class="btn-coop-sub">Complete Level 5 to unlock Play With Friends.</span>
         </button>
         <button id="btn-levels" class="btn">LEVEL SELECTION</button>
         <button id="btn-weapons" class="btn">WEAPONS (10)</button>
@@ -295,7 +312,10 @@
             <li><b>Q</b> — Dodge Roll (Invulnerability Frames)</li>
             <li><b>F</b> — Block (Reduces incoming damage by 75%)</li>
             <li><b>E</b> — Activate Selected Supernatural Power</li>
-            <li><b>1 - 0 / Tab</b> — Switch Unlocked Powers</li>
+            <li><b>1 / 2 / 3</b> — Equip Quick Weapon Slots 1–3</li>
+            <li><b>4</b> — Open Remaining Weapon Selector</li>
+            <li><b>Mouse Wheel / R</b> — Cycle Unlocked Weapons</li>
+            <li><b>Tab</b> — Switch Unlocked Powers</li>
           </ul>
         </div>
         <div class="howto-card">

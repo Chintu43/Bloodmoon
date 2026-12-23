@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { LEVELS } from '../data/levels';
 import { FIST_MAP, LEGENDARY_FISTS, POWER_MAP, POWERS } from '../data/powers';
 import { WEAPON_MAP, WEAPONS } from '../data/weapons';
-import { buildWeaponMesh } from '../entities/WeaponMesh';
+import { getWeaponPreviewDataUrl } from '../entities/WeaponPreviewRenderer';
 import {
   CombatTelemetry,
   FistId,
@@ -12,7 +12,7 @@ import {
   TouchMode,
   WeaponId
 } from '../types/game';
-import { LevelRewardResult } from '../combat/Progression';
+import { isPlayWithFriendsUnlocked, LevelRewardResult } from '../combat/Progression';
 import { Player } from '../entities/Player';
 import { Enemy } from '../entities/Enemy';
 
@@ -43,6 +43,8 @@ export interface UIActions {
   onSelectPower: (power: PowerId) => void;
   onEquipFist: (fist: FistId | null) => void;
   onSwitchWeapon: () => void;
+  onEquipQuickSlot: (slotIndex: number) => void;
+  onSelectWeapon: (weaponId: WeaponId) => void;
   onWeaponsChanged: () => void;
   onCreateRoom: (level: number) => void;
   onJoinRoom: (code: string) => void;
@@ -114,7 +116,6 @@ export class UIManager {
     document.getElementById('btn-play')!.onclick = () => this.actions.onPlayCampaign();
     document.getElementById('btn-coop')!.onclick = () => {
       if (!this.isCoopUnlocked()) {
-        alert('Unlock Play With Friends by reaching Level 5.');
         return;
       }
       this.populateCoopLevelSelect();
@@ -138,6 +139,27 @@ export class UIManager {
       this.showScreen('fists');
     };
     document.getElementById('btn-switch-weapon')!.onclick = () => this.actions.onSwitchWeapon();
+    document.getElementById('btn-close-weapon-drawer')!.onclick = () => this.toggleWeaponDrawer(false);
+
+    // 4 Mobile Weapon Quick-Slot Buttons (above Punch & Kick)
+    [0, 1, 2].forEach((idx) => {
+      const btn = document.getElementById(`m-wpn-${idx}`)!;
+      const handler = (e: Event) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.actions.onEquipQuickSlot(idx);
+      };
+      btn.addEventListener('touchstart', handler, { passive: false });
+      btn.addEventListener('mousedown', handler);
+    });
+    const moreBtn = document.getElementById('m-wpn-more')!;
+    const moreHandler = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.toggleWeaponDrawer();
+    };
+    moreBtn.addEventListener('touchstart', moreHandler, { passive: false });
+    moreBtn.addEventListener('mousedown', moreHandler);
 
     document.getElementById('btn-create-room')!.onclick = () => {
       const lvl = Number((document.getElementById('coop-level-select') as HTMLSelectElement).value) || 5;
@@ -405,19 +427,20 @@ export class UIManager {
   }
 
   public isCoopUnlocked(): boolean {
-    return this.saveData.completedLevels.includes(5) || this.saveData.highestUnlockedLevel >= 6;
+    return isPlayWithFriendsUnlocked(this.saveData);
   }
 
   public refreshCoopUnlockState(): void {
     const unlocked = this.isCoopUnlocked();
-    const btn = document.getElementById('btn-coop')!;
+    const btn = document.getElementById('btn-coop') as HTMLButtonElement;
     const label = document.getElementById('btn-coop-label')!;
     const sub = document.getElementById('btn-coop-sub')!;
     btn.classList.toggle('locked', !unlocked);
+    btn.setAttribute('aria-disabled', String(!unlocked));
     label.textContent = unlocked ? '🤝 PLAY WITH FRIENDS' : '🔒 PLAY WITH FRIENDS';
     sub.textContent = unlocked
       ? '2-Player Online Co-Op Unlocked!'
-      : 'Unlock Play With Friends by reaching Level 5.';
+      : 'Complete Level 5 to unlock Play With Friends.';
   }
 
   private populateCoopLevelSelect(): void {
@@ -489,6 +512,60 @@ export class UIManager {
     this.showScreen('coopResult');
   }
 
+  public toggleWeaponDrawer(force?: boolean): void {
+    const drawer = document.getElementById('weapon-drawer')!;
+    const willShow = force !== undefined ? force : drawer.classList.contains('hidden');
+    drawer.classList.toggle('hidden', !willShow);
+    if (willShow) {
+      this.renderWeaponDrawer();
+    }
+  }
+
+  public renderWeaponDrawer(): void {
+    const list = document.getElementById('weapon-drawer-list')!;
+    list.innerHTML = '';
+    for (const id of this.saveData.unlockedWeapons) {
+      const w = WEAPON_MAP[id];
+      if (!w) continue;
+      const isActive = this.saveData.activeWeapon === id;
+      const item = document.createElement('div');
+      item.className = `weapon-drawer-item ${isActive ? 'active' : ''}`;
+      const thumb = getWeaponPreviewDataUrl(id);
+      item.innerHTML = `
+        ${thumb ? `<img src="${thumb}" alt="${w.name}" />` : ''}
+        <span>${w.shortName}</span>
+        <span style="font-size:9px;color:#93c5fd;">${w.isFirearm ? `${this.saveData.shotgunAmmo}/${this.saveData.shotgunReserve}` : `DMG ${w.damage}`}</span>
+      `;
+      item.onclick = (e) => {
+        e.stopPropagation();
+        this.actions.onSelectWeapon(id);
+        this.toggleWeaponDrawer(false);
+      };
+      list.appendChild(item);
+    }
+  }
+
+  public refreshMobileWeaponBar(): void {
+    const slots = this.saveData.equippedWeapons;
+    for (let i = 0; i < 3; i++) {
+      const btn = document.getElementById(`m-wpn-${i}`)!;
+      const wId = slots[i];
+      if (!wId || !WEAPON_MAP[wId]) {
+        btn.className = 'm-wpn-btn locked';
+        btn.innerHTML = `<span>EMPTY</span>`;
+        continue;
+      }
+      const w = WEAPON_MAP[wId];
+      const active = this.saveData.activeWeapon === wId;
+      const thumb = getWeaponPreviewDataUrl(wId);
+      btn.className = `m-wpn-btn ${active ? 'active' : ''}`;
+      btn.innerHTML = `
+        ${thumb ? `<img src="${thumb}" alt="${w.shortName}" />` : ''}
+        <span>${w.shortName}</span>
+      `;
+    }
+  }
+
   public renderWeaponsGrid(): void {
     const grid = document.getElementById('weapons-grid')!;
     grid.innerHTML = '';
@@ -497,67 +574,44 @@ export class UIManager {
       const inLoadout = this.saveData.equippedWeapons.includes(w.id);
       const isActive = this.saveData.activeWeapon === w.id;
       const card = document.createElement('div');
-      card.className = `power-card ${unlocked ? '' : 'locked'} ${isActive ? 'equipped' : ''}`;
-      card.style.cursor = unlocked ? 'pointer' : 'not-allowed';
+      card.className = `weapon-card ${unlocked ? '' : 'locked'} ${isActive ? 'equipped' : ''}`;
 
-      const previewCanvas = document.createElement('canvas');
-      previewCanvas.width = 72;
-      previewCanvas.height = 56;
-      previewCanvas.style.borderRadius = '6px';
-      previewCanvas.style.background = 'rgba(0,0,0,0.45)';
-      previewCanvas.style.float = 'right';
+      const thumb = getWeaponPreviewDataUrl(w.id);
+      const statusText = isActive ? 'EQUIPPED (ACTIVE)' : inLoadout ? 'IN QUICK SLOT' : unlocked ? 'UNLOCKED' : `LOCKED • LVL ${w.unlockLevel}`;
+      const statusColor = isActive ? '#4ade80' : inLoadout ? '#38bdf8' : unlocked ? '#f5b942' : '#94a3b8';
 
       card.innerHTML = `
-        <div class="power-card-head">
-          <span>${w.icon}</span>
-          <span style="color:${w.color}">${w.name}</span>
-          <span style="margin-left:auto;font-size:10px;color:${isActive ? '#4ade80' : inLoadout ? '#38bdf8' : '#f5b942'}">
-            ${isActive ? 'ACTIVE' : inLoadout ? 'EQUIPPED' : unlocked ? 'UNLOCKED' : `LVL ${w.unlockLevel}`}
-          </span>
+        <div class="weapon-preview-wrap">
+          ${thumb ? `<img class="weapon-preview-img" src="${thumb}" alt="${w.name}" />` : `<div style="color:#94a3b8;font-size:12px;">${w.name}</div>`}
         </div>
-        <div style="font-size:10.5px;color:#93c5fd;margin-bottom:4px;">
-          ${w.type} • DMG: ${w.damage} • SPD: ${w.speedMult}x
-          ${w.isFirearm ? ` • AMMO: ${this.saveData.shotgunAmmo}/${this.saveData.shotgunReserve}` : ''}
+        <div class="power-card-head">
+          <span style="color:${w.color};font-size:15px;">${w.name}</span>
+          <span style="margin-left:auto;font-size:10px;color:${statusColor};">${statusText}</span>
+        </div>
+        <div class="weapon-stats-row">
+          <span class="weapon-stat-pill">${w.type}</span>
+          <span class="weapon-stat-pill">LVL ${w.unlockLevel}</span>
+          <span class="weapon-stat-pill">DMG ${w.damage}</span>
+          <span class="weapon-stat-pill">SPD ${w.speedMult}x</span>
+          <span class="weapon-stat-pill">RNG ${w.range}</span>
+          ${w.isFirearm ? `<span class="weapon-stat-pill">AMMO ${this.saveData.shotgunAmmo}/${this.saveData.shotgunReserve}</span>` : ''}
         </div>
         <div class="power-card-desc">${w.specialDesc}</div>
       `;
-      card.prepend(previewCanvas);
-      this.renderWeaponSnapshot(previewCanvas, w.id);
 
       if (unlocked) {
-        card.onclick = () => {
-          if (!this.saveData.equippedWeapons.includes(w.id)) {
-            this.saveData.equippedWeapons.push(w.id);
-          }
-          this.saveData.activeWeapon = w.id;
-          this.actions.onWeaponsChanged();
+        const btn = document.createElement('button');
+        btn.className = `btn weapon-equip-btn ${isActive ? '' : 'btn-primary'}`;
+        btn.textContent = isActive ? 'EQUIPPED ✓' : 'EQUIP WEAPON';
+        btn.onclick = () => {
+          this.actions.onSelectWeapon(w.id);
           this.renderWeaponsGrid();
         };
+        card.appendChild(btn);
       }
+
       grid.appendChild(card);
     });
-  }
-
-  private renderWeaponSnapshot(canvas: HTMLCanvasElement, weaponId: WeaponId): void {
-    try {
-      const r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-      r.setSize(72, 56, false);
-      const s = new THREE.Scene();
-      const c = new THREE.PerspectiveCamera(40, 72 / 56, 0.1, 10);
-      c.position.set(0.8, 0.45, 1.35);
-      c.lookAt(0, 0.1, 0.35);
-      s.add(new THREE.AmbientLight('#ffffff', 1.2));
-      const d = new THREE.DirectionalLight('#ff6b6b', 1.8);
-      d.position.set(2, 3, 2);
-      s.add(d);
-      const mesh = buildWeaponMesh(weaponId);
-      mesh.rotation.y = Math.PI * 0.35;
-      s.add(mesh);
-      r.render(s, c);
-      r.dispose();
-    } catch {
-      // Ignore WebGL context limit on low-end devices
-    }
   }
 
   public renderLevelsGrid(): void {
@@ -679,7 +733,11 @@ export class UIManager {
     this.energyText.textContent = `${Math.floor(player.energy)} / ${player.maxEnergy}`;
 
     const wDef = WEAPON_MAP[player.activeWeapon];
-    document.getElementById('weapon-hud-icon')!.textContent = wDef?.icon || '⚔️';
+    const thumbEl = document.getElementById('weapon-hud-thumb') as HTMLImageElement;
+    if (thumbEl) {
+      const src = getWeaponPreviewDataUrl(player.activeWeapon);
+      if (src && thumbEl.src !== src) thumbEl.src = src;
+    }
     document.getElementById('weapon-hud-name')!.textContent = wDef?.name || 'Katana';
     const ammoEl = document.getElementById('weapon-hud-ammo')!;
     if (wDef?.isFirearm) {
