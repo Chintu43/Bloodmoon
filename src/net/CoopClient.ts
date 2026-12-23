@@ -31,8 +31,17 @@ export class CoopClient {
   }
 
   public getServerUrl(): string {
-    const envUrl = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_MULTIPLAYER_URL;
-    if (envUrl) return envUrl;
+    const env = (import.meta as unknown as { env?: Record<string, string> }).env;
+    const rawEnvUrl = env?.VITE_MULTIPLAYER_SERVER_URL || env?.VITE_MULTIPLAYER_URL;
+    if (rawEnvUrl) {
+      const trimmed = rawEnvUrl.trim().replace(/\/+$/, '');
+      if (trimmed.startsWith('https://')) return `wss://${trimmed.slice(8)}`;
+      if (trimmed.startsWith('http://')) return `ws://${trimmed.slice(7)}`;
+      if (window.location.protocol === 'https:' && trimmed.startsWith('ws://')) {
+        return `wss://${trimmed.slice(5)}`;
+      }
+      return trimmed;
+    }
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const host = window.location.hostname || 'localhost';
     return `${proto}//${host}:8080`;

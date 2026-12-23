@@ -5,6 +5,17 @@ import { WebSocketServer } from 'ws';
 const PORT = Number(process.env.PORT || 8080);
 const ROOM_TTL_MS = 15 * 60 * 1000;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || process.env.ALLOWED_ORIGIN || '')
+  .split(',')
+  .map((s) => s.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+function isOriginAllowed(origin) {
+  if (ALLOWED_ORIGINS.length === 0 || ALLOWED_ORIGINS.includes('*')) return true;
+  if (!origin) return process.env.NODE_ENV !== 'production';
+  const normalized = origin.trim().replace(/\/+$/, '');
+  return ALLOWED_ORIGINS.includes(normalized);
+}
 
 const rooms = new Map();
 
@@ -95,16 +106,31 @@ setInterval(() => {
 }, 30000);
 
 const server = http.createServer((req, res) => {
+  const origin = req.headers.origin;
+  if (origin && isOriginAllowed(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+    res.end(JSON.stringify({ ok: true, rooms: rooms.size, uptime: Math.round(process.uptime()) }));
     return;
   }
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end('BLOOD MOON: GHOST WARRIORS Co-Op Server');
 });
 
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({
+  server,
+  verifyClient: (info, done) => {
+    const allowed = isOriginAllowed(info.origin);
+    if (!allowed) {
+      done(false, 403, 'Forbidden origin');
+      return;
+    }
+    done(true);
+  }
+});
 
 wss.on('connection', (ws) => {
   ws.roomCode = null;
