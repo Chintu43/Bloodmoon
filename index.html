@@ -49,11 +49,38 @@
       </div>
     </div>
 
-    <!-- Active Power & Unlocked Power Bar -->
+    <!-- Active Power, Weapon Bar & Controls -->
     <div class="hud-bottom-center">
+      <div class="weapon-hud-pill" id="weapon-hud-pill">
+        <span id="weapon-hud-icon">⚔️</span>
+        <span id="weapon-hud-name">Katana</span>
+        <span id="weapon-hud-ammo" class="hidden">6 / 12</span>
+        <button id="btn-switch-weapon" class="weapon-switch-btn" title="Switch Weapon (R)">⇄</button>
+      </div>
       <div id="power-hotbar" class="power-hotbar"></div>
       <div class="hud-controls-hint" id="pc-hint">
-        LMB: Punch • RMB: Kick/Heavy • E: Special Power • Q: Dodge • F: Block • Space: Jump • Shift: Run
+        LMB: Attack • RMB: Kick • R: Switch Weapon • E: Power • Q: Dodge • F: Block • Space: Jump • Shift: Run
+      </div>
+    </div>
+
+    <!-- Co-Op Compact HUD -->
+    <div id="coop-hud" class="coop-hud hidden">
+      <div class="coop-player-row">
+        <span class="coop-tag p1">PLAYER 1</span>
+        <span id="coop-p1-hp">100 HP</span>
+        <span id="coop-p1-wpn">Katana</span>
+        <span id="coop-p1-st">ALIVE</span>
+      </div>
+      <div class="coop-player-row">
+        <span class="coop-tag p2">PLAYER 2</span>
+        <span id="coop-p2-hp">100 HP</span>
+        <span id="coop-p2-wpn">Katana</span>
+        <span id="coop-p2-st">ALIVE</span>
+      </div>
+      <div class="coop-shared-row">
+        <span id="coop-conn-status">● CONNECTED</span>
+        <span id="coop-shared-ghosts">GHOSTS: 0 / 0</span>
+        <button id="btn-coop-revive" class="btn-opt hidden">REVIVE FRIEND</button>
       </div>
     </div>
 
@@ -84,11 +111,95 @@
       <h1 class="game-title">BLOOD MOON<br/><span>GHOST WARRIORS</span></h1>
       <div class="menu-buttons">
         <button id="btn-play" class="btn btn-primary">PLAY CAMPAIGN</button>
+        <button id="btn-coop" class="btn btn-coop">
+          <span id="btn-coop-label">🔒 PLAY WITH FRIENDS</span>
+          <span id="btn-coop-sub" class="btn-coop-sub">Unlock Play With Friends by reaching Level 5.</span>
+        </button>
         <button id="btn-levels" class="btn">LEVEL SELECTION</button>
+        <button id="btn-weapons" class="btn">WEAPONS (10)</button>
         <button id="btn-powers" class="btn">SPECIAL POWERS (20)</button>
         <button id="btn-fists" class="btn">LEGENDARY FISTS (5)</button>
         <button id="btn-settings" class="btn">SETTINGS</button>
         <button id="btn-howto" class="btn">HOW TO PLAY</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Weapons Inventory Screen -->
+  <div id="screen-weapons" class="overlay-screen hidden">
+    <div class="panel-box panel-wide">
+      <h2>WEAPONS INVENTORY (10)</h2>
+      <p class="panel-sub">Start with the free Katana. Complete each level to unlock new weapons. Equip multiple weapons and switch in combat with [R].</p>
+      <div id="weapons-grid" class="powers-grid"></div>
+      <button id="btn-weapons-back" class="btn btn-back" data-back="menu">BACK TO MENU</button>
+    </div>
+  </div>
+
+  <!-- Play With Friends Main Screen -->
+  <div id="screen-coop-menu" class="overlay-screen hidden">
+    <div class="panel-box">
+      <h2>PLAY WITH FRIENDS</h2>
+      <p class="panel-sub">2-Player Online Cooperative Survival. Fight together against shared ghosts!</p>
+      <div class="setting-row" style="margin-bottom:14px;">
+        <label>Co-Op Level</label>
+        <select id="coop-level-select" class="coop-select"></select>
+      </div>
+      <div class="menu-buttons" style="margin: 0 auto 14px;">
+        <button id="btn-create-room" class="btn btn-primary">CREATE A ROOM</button>
+        <button id="btn-enter-code" class="btn">ENTER ROOM CODE</button>
+      </div>
+      <div id="coop-menu-error" class="coop-error hidden"></div>
+      <button class="btn btn-back" data-back="menu">BACK TO MENU</button>
+    </div>
+  </div>
+
+  <!-- Create Room Waiting Screen -->
+  <div id="screen-coop-wait" class="overlay-screen hidden">
+    <div class="panel-box" style="text-align:center;">
+      <div class="complete-badge">ROOM CREATED</div>
+      <h2>WAITING FOR FRIEND</h2>
+      <p class="panel-sub">Share this private code with your friend. The match starts automatically when Player 2 joins.</p>
+      <div class="room-code-box">
+        <span class="room-code-label">ROOM CODE</span>
+        <div id="wait-room-code" class="room-code-value">------</div>
+        <button id="btn-copy-code" class="btn btn-primary" style="margin-top:8px;">COPY CODE</button>
+      </div>
+      <div class="stats-list">
+        <div class="stat-item"><span>Player 1</span><strong style="color:#4ade80;">Connected</strong></div>
+        <div class="stat-item"><span>Player 2</span><strong id="wait-p2-status" style="color:#f5b942;">Waiting for friend...</strong></div>
+        <div class="stat-item"><span>Connection</span><strong id="wait-conn-status">Connected</strong></div>
+      </div>
+      <button id="btn-cancel-room" class="btn">CANCEL ROOM</button>
+    </div>
+  </div>
+
+  <!-- Enter Room Code Screen -->
+  <div id="screen-coop-join" class="overlay-screen hidden">
+    <div class="panel-box" style="text-align:center;">
+      <h2>ENTER ROOM CODE</h2>
+      <p class="panel-sub">Enter the 6-character room code shared by Player 1.</p>
+      <input id="input-room-code" class="room-code-input" type="text" maxlength="8" placeholder="ENTER CODE" autocomplete="off" />
+      <div id="join-error-msg" class="coop-error hidden"></div>
+      <div class="modal-actions">
+        <button id="btn-join-room" class="btn btn-primary">JOIN ROOM</button>
+        <button id="btn-join-back" class="btn">BACK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Co-Op Victory / Defeat Screen -->
+  <div id="screen-coop-result" class="overlay-screen hidden">
+    <div class="panel-box" style="text-align:center;">
+      <div class="complete-badge" id="coop-res-badge">CO-OP VICTORY</div>
+      <h2 id="coop-res-title">GHOSTS VANQUISHED</h2>
+      <div class="stats-list">
+        <div class="stat-item"><span>Total Ghosts Defeated</span><strong id="coop-res-ghosts">0</strong></div>
+        <div class="stat-item"><span>Player 1 Damage Dealt</span><strong id="coop-res-p1dmg">0</strong></div>
+        <div class="stat-item"><span>Player 2 Damage Dealt</span><strong id="coop-res-p2dmg">0</strong></div>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-coop-retry" class="btn btn-primary">RETRY CO-OP</button>
+        <button id="btn-coop-home" class="btn">RETURN TO HOME</button>
       </div>
     </div>
   </div>

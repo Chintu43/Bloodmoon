@@ -900,6 +900,150 @@ input[type="range"] {
   100% { opacity: 1; transform: scale(1); }
 }
 
+.btn-coop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.btn-coop.locked {
+  opacity: 0.68;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.btn-coop-sub {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--gold);
+  letter-spacing: 0.3px;
+}
+
+.weapon-hud-pill {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(14, 9, 16, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.weapon-switch-btn {
+  background: rgba(200, 29, 37, 0.8);
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.coop-hud {
+  position: absolute;
+  top: 96px;
+  right: 16px;
+  width: 245px;
+  background: rgba(14, 9, 16, 0.84);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  pointer-events: auto;
+}
+
+.coop-player-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.coop-tag {
+  font-weight: 900;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.coop-tag.p1 { background: rgba(56, 189, 248, 0.25); color: #7dd3fc; }
+.coop-tag.p2 { background: rgba(245, 185, 66, 0.25); color: #fde68a; }
+
+.coop-shared-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  padding-top: 4px;
+  font-size: 10px;
+  color: #4ade80;
+}
+
+.room-code-box {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--gold);
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+
+.room-code-label {
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: var(--text-muted);
+}
+
+.room-code-value {
+  font-size: 32px;
+  font-weight: 900;
+  letter-spacing: 6px;
+  color: var(--gold);
+  margin-top: 4px;
+}
+
+.room-code-input {
+  width: 100%;
+  max-width: 260px;
+  padding: 12px;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 4px;
+  text-align: center;
+  text-transform: uppercase;
+  border-radius: 8px;
+  border: 1px solid var(--crimson);
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  margin: 12px auto;
+  display: block;
+}
+
+.coop-select {
+  background: rgba(20, 12, 22, 0.95);
+  color: #fff;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-weight: 700;
+}
+
+.coop-error {
+  color: #fca5a5;
+  background: rgba(153, 27, 27, 0.35);
+  border: 1px solid #ef4444;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  margin: 10px 0;
+}
+
 .btn-back {
   display: block;
   margin: 0 auto;

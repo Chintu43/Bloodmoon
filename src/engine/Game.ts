@@ -1,16 +1,19 @@
 import * as THREE from 'three';
 import { LEVELS } from '../data/levels';
 import { POWERS } from '../data/powers';
+import { getWeaponForLevel, WEAPONS } from '../data/weapons';
 import { modelCache } from '../assets/ModelLoader';
 import { AudioManager } from '../audio/AudioManager';
 import { Terrain } from '../world/Terrain';
 import { ForestEnvironment } from '../world/ForestEnvironment';
 import { VFXManager } from '../combat/VFXManager';
 import { evaluateAndGrantRewards } from '../combat/Progression';
+import { CoopClient, CoopEnemyInit, CoopPlayerInit } from '../net/CoopClient';
 import { Player } from '../entities/Player';
+import { WarriorModel, WarriorAnimName } from '../entities/WarriorModel';
 import { Enemy } from '../entities/Enemy';
 import { UIManager } from '../ui/UIManager';
-import { CombatTelemetry, GraphicsQuality, PowerId, SaveData } from '../types/game';
+import { CombatTelemetry, FistId, GraphicsQuality, PowerId, SaveData, WeaponId } from '../types/game';
 
 const SAVE_KEY = 'blood_moon_ghost_warriors_save_v1';
 
@@ -28,6 +31,21 @@ export class Game {
   private saveData: SaveData;
   private enemies: Enemy[] = [];
   private activeBoss: Enemy | null = null;
+
+  // Co-Op Multiplayer state
+  private coopClient: CoopClient;
+  private isCoopMode = false;
+  private coopSlot: 1 | 2 = 1;
+  private coopEnemiesById = new Map<string, Enemy>();
+  private coopTotalGhosts = 0;
+  private coopGhostsDefeated = 0;
+  private remoteWarrior: WarriorModel | null = null;
+  private remotePos = new THREE.Vector3(3, 0, 8);
+  private remoteRotY = Math.PI;
+  private remoteHp = 100;
+  private remoteWeapon: WeaponId = 'katana';
+  private remoteDead = false;
+  private coopSyncAccum = 0;
 
   private gameState: 'menu' | 'playing' | 'paused' | 'ended' = 'menu';
   private currentLevelIdx = 0;
@@ -77,6 +95,8 @@ export class Game {
     void modelCache.preloadAll();
     this.player = new Player(this.scene, this.terrain, this.vfx, this.audio);
 
+    this.coopClient = new CoopClient((msg) => this.handleCoopMessage(msg));
+
     this.ui = new UIManager(this.saveData, {
       onPlayCampaign: () => this.startLevel(this.saveData.highestUnlockedLevel),
       onStartLevel: (lvl) => this.startLevel(lvl),
@@ -94,6 +114,24 @@ export class Game {
         this.saveData.equippedFist = fist;
         this.player.setFist(fist);
         this.saveProgress();
+      },
+      onSwitchWeapon: () => this.cycleWeapon(),
+      onWeaponsChanged: () => {
+        this.player.setWeapon(this.saveData.activeWeapon);
+        this.saveProgress();
+      },
+      onCreateRoom: (lvl) => this.createCoopRoom(lvl),
+      onJoinRoom: (code) => this.joinCoopRoom(code),
+      onCancelRoom: () => {
+        this.coopClient.send({ type: 'cancel_room' });
+        this.coopClient.disconnect();
+        this.ui.showScreen('coopMenu');
+      },
+      onCoopRevive: () => {
+        this.coopClient.send({ type: 'revive_player' });
+      },
+      onCoopRetry: () => {
+        this.coopClient.send({ type: 'coop_retry' });
       },
       onSettingsChanged: (newSave) => {
         this.saveData = newSave;
@@ -121,6 +159,17 @@ export class Game {
         const equippedPower = parsed.equippedPower && unlockedPowers.includes(parsed.equippedPower)
           ? parsed.equippedPower
           : unlockedPowers[0];
+        const unlockedWeapons = Array.isArray(parsed.unlockedWeapons) && parsed.unlockedWeapons.length
+          ? (parsed.unlockedWeapons as WeaponId[])
+          : (['katana'] as WeaponId[]);
+        if (!unlockedWeapons.includes('katana')) unlockedWeapons.unshift('katana');
+        const equippedWeapons = Array.isArray(parsed.equippedWeapons) && parsed.equippedWeapons.length
+          ? (parsed.equippedWeapons as WeaponId[])
+          : ([unlockedWeapons[0]] as WeaponId[]);
+        const activeWeapon = parsed.activeWeapon && unlockedWeapons.includes(parsed.activeWeapon)
+          ? parsed.activeWeapon
+          : equippedWeapons[0];
+
         return {
           highestUnlockedLevel: Math.max(1, Math.min(10, parsed.highestUnlockedLevel || 1)),
           completedLevels: Array.isArray(parsed.completedLevels) ? parsed.completedLevels : [],
@@ -128,6 +177,11 @@ export class Game {
           equippedPower,
           unlockedFists: Array.isArray(parsed.unlockedFists) ? parsed.unlockedFists : [],
           equippedFist: parsed.equippedFist ?? null,
+          unlockedWeapons,
+          equippedWeapons,
+          activeWeapon,
+          shotgunAmmo: typeof parsed.shotgunAmmo === 'number' ? parsed.shotgunAmmo : 6,
+          shotgunReserve: typeof parsed.shotgunReserve === 'number' ? parsed.shotgunReserve : 12,
           bestScore: parsed.bestScore || 0,
           spiritShards: parsed.spiritShards || 0,
           graphics: parsed.graphics || 'medium',
@@ -150,6 +204,11 @@ export class Game {
       equippedPower: 'flame_punch',
       unlockedFists: [],
       equippedFist: null,
+      unlockedWeapons: ['katana'],
+      equippedWeapons: ['katana'],
+      activeWeapon: 'katana',
+      shotgunAmmo: 6,
+      shotgunReserve: 12,
       bestScore: 0,
       spiritShards: 0,
       graphics: 'medium',
@@ -204,6 +263,8 @@ export class Game {
         this.player.triggerDodge(this.getMoveWorldDir(), this.camYaw);
       } else if (e.code === 'KeyE') {
         this.activateSelectedPower();
+      } else if (e.code === 'KeyR') {
+        this.cycleWeapon();
       } else if (e.code === 'Tab') {
         e.preventDefault();
         this.cyclePower();
@@ -239,9 +300,15 @@ export class Game {
         }
       }
       if (e.button === 0) {
-        this.player.triggerPunch(this.camYaw);
+        this.player.triggerPunch(this.camYaw, () => this.autoSwitchFromEmptyFirearm());
+        if (this.isCoopMode) {
+          this.coopClient.send({ type: 'player_attack', anim: 'leftPunch' });
+        }
       } else if (e.button === 2) {
         this.player.triggerKick(this.camYaw);
+        if (this.isCoopMode) {
+          this.coopClient.send({ type: 'player_attack', anim: 'frontKick' });
+        }
       }
       this.isDraggingCamera = true;
       this.lastPointerX = e.clientX;
@@ -305,13 +372,223 @@ export class Game {
   private handleMobileAction(act: 'punch' | 'kick' | 'jump' | 'dodge' | 'special' | 'blockStart' | 'blockEnd'): void {
     if (this.gameState !== 'playing') return;
     this.audio.init();
-    if (act === 'punch') this.player.triggerPunch(this.camYaw);
-    else if (act === 'kick') this.player.triggerKick(this.camYaw);
-    else if (act === 'jump') this.player.triggerJump();
+    if (act === 'punch') {
+      this.player.triggerPunch(this.camYaw, () => this.autoSwitchFromEmptyFirearm());
+      if (this.isCoopMode) this.coopClient.send({ type: 'player_attack', anim: 'leftPunch' });
+    } else if (act === 'kick') {
+      this.player.triggerKick(this.camYaw);
+      if (this.isCoopMode) this.coopClient.send({ type: 'player_attack', anim: 'frontKick' });
+    } else if (act === 'jump') this.player.triggerJump();
     else if (act === 'dodge') this.player.triggerDodge(this.getMoveWorldDir(), this.camYaw);
     else if (act === 'special') this.activateSelectedPower();
     else if (act === 'blockStart') this.mobileBlockHeld = true;
     else if (act === 'blockEnd') this.mobileBlockHeld = false;
+  }
+
+  private cycleWeapon(): void {
+    const list = this.saveData.equippedWeapons.length > 0 ? this.saveData.equippedWeapons : this.saveData.unlockedWeapons;
+    if (list.length <= 1) return;
+    const idx = list.indexOf(this.player.activeWeapon);
+    const next = list[(idx + 1) % list.length];
+    this.player.setWeapon(next);
+    this.saveData.activeWeapon = next;
+    this.saveProgress();
+  }
+
+  private autoSwitchFromEmptyFirearm(): void {
+    const fallback =
+      this.saveData.equippedWeapons.find((id) => id !== 'compact_shotgun') ||
+      this.saveData.unlockedWeapons.find((id) => id !== 'compact_shotgun') ||
+      'katana';
+    this.player.setWeapon(fallback);
+    this.saveData.activeWeapon = fallback;
+    this.saveProgress();
+  }
+
+  private async createCoopRoom(level: number): Promise<void> {
+    try {
+      await this.coopClient.connect();
+      this.coopClient.send({
+        type: 'create_room',
+        level,
+        weapon: this.saveData.activeWeapon,
+        fist: this.saveData.equippedFist
+      });
+    } catch (err) {
+      this.ui.showCoopMenuError((err as Error).message);
+    }
+  }
+
+  private async joinCoopRoom(code: string): Promise<void> {
+    if (!code || code.length < 4) {
+      this.ui.showJoinError('Invalid room code. Please check and try again.');
+      return;
+    }
+    try {
+      await this.coopClient.connect();
+      this.coopClient.send({
+        type: 'join_room',
+        code,
+        weapon: this.saveData.activeWeapon,
+        fist: this.saveData.equippedFist
+      });
+    } catch (err) {
+      this.ui.showJoinError((err as Error).message);
+    }
+  }
+
+  private handleCoopMessage(msg: Record<string, unknown>): void {
+    const type = String(msg.type || '');
+    if (type === 'room_created') {
+      this.ui.showCoopWaiting(String(msg.code || ''));
+    } else if (type === 'join_error') {
+      this.ui.showJoinError(String(msg.message || 'Invalid room code. Please check and try again.'));
+    } else if (type === 'room_expired' || type === 'room_cancelled') {
+      this.coopClient.disconnect();
+      this.ui.showScreen('coopMenu');
+      this.ui.showCoopMenuError(String(msg.message || 'Room closed.'));
+    } else if (type === 'match_start') {
+      this.startCoopMatch(
+        Number(msg.level) || 5,
+        (msg.enemies as CoopEnemyInit[]) || [],
+        (msg.players as CoopPlayerInit[]) || []
+      );
+    } else if (type === 'player_state' && this.isCoopMode) {
+      this.remotePos.set(Number(msg.x) || 0, Number(msg.y) || 0, Number(msg.z) || 0);
+      this.remoteRotY = Number(msg.rotY) || 0;
+      this.remoteHp = Number(msg.hp) ?? 100;
+      this.remoteDead = Boolean(msg.dead);
+      const w = (msg.weapon as WeaponId) || 'katana';
+      if (w !== this.remoteWeapon && this.remoteWarrior) {
+        this.remoteWeapon = w;
+        this.remoteWarrior.setEquippedWeapon(w);
+      }
+      if (this.remoteWarrior && typeof msg.anim === 'string') {
+        this.remoteWarrior.playAnim(msg.anim as WarriorAnimName, 0.1);
+      }
+    } else if (type === 'player_attack' && this.isCoopMode && this.remoteWarrior) {
+      this.remoteWarrior.playAnim((msg.anim as WarriorAnimName) || 'leftPunch', 0.05);
+    } else if (type === 'enemy_damaged' && this.isCoopMode) {
+      const enemy = this.coopEnemiesById.get(String(msg.enemyId));
+      if (enemy && enemy.state !== 'dead') {
+        enemy.hp = Number(msg.hp) ?? enemy.hp;
+        enemy.model.triggerHitFlash();
+        this.ui.spawnFloatingNumber(enemy.position.clone().add(new THREE.Vector3(0, 1.9, 0)), this.camera, String(msg.damage), 'normal');
+      }
+    } else if (type === 'enemy_died' && this.isCoopMode) {
+      const enemy = this.coopEnemiesById.get(String(msg.enemyId));
+      this.coopGhostsDefeated = Number(msg.ghostsDefeated) || this.coopGhostsDefeated + 1;
+      if (enemy && enemy.state !== 'dead') {
+        enemy.hp = 0;
+        enemy.state = 'dead';
+        enemy.model.playAnim('death', 0.08);
+        this.audio.playEnemyDeath(enemy.position);
+      }
+    } else if (type === 'enemy_sync' && this.isCoopMode && this.coopSlot === 2) {
+      const list = msg.enemies as Array<{ id: string; x: number; z: number }>;
+      if (Array.isArray(list)) {
+        for (const s of list) {
+          const e = this.coopEnemiesById.get(s.id);
+          if (e && e.state !== 'dead') {
+            e.position.x = THREE.MathUtils.lerp(e.position.x, s.x, 0.45);
+            e.position.z = THREE.MathUtils.lerp(e.position.z, s.z, 0.45);
+            e.position.y = this.terrain.getHeightAt(e.position.x, e.position.z);
+            e.model.root.position.copy(e.position);
+          }
+        }
+      }
+    } else if (type === 'player_revived' && this.isCoopMode) {
+      if (Number(msg.targetSlot) === this.coopSlot) {
+        this.player.isDead = false;
+        this.player.hp = Number(msg.hp) || 50;
+        this.player.model.playAnim('idle', 0.1);
+      } else {
+        this.remoteDead = false;
+        this.remoteHp = Number(msg.hp) || 50;
+      }
+    } else if (type === 'coop_victory' && this.isCoopMode) {
+      this.gameState = 'ended';
+      document.exitPointerLock?.();
+      this.audio.stopGameplayMusic();
+      const dmg = (msg.damageByPlayer as Record<string, number>) || {};
+      this.ui.showCoopResult(true, Number(msg.ghostsDefeated) || 0, dmg['1'] || 0, dmg['2'] || 0);
+    } else if (type === 'coop_defeat' && this.isCoopMode) {
+      this.gameState = 'ended';
+      document.exitPointerLock?.();
+      this.audio.stopGameplayMusic();
+      const dmg = (msg.damageByPlayer as Record<string, number>) || {};
+      this.ui.showCoopResult(false, Number(msg.ghostsDefeated) || 0, dmg['1'] || 0, dmg['2'] || 0);
+    } else if (type === 'player_disconnected' && this.isCoopMode) {
+      alert(String(msg.message || 'Your friend disconnected. Returning to menu.'));
+      this.quitToMenu();
+    }
+  }
+
+  private startCoopMatch(levelNum: number, enemiesInit: CoopEnemyInit[], playersInit: CoopPlayerInit[]): void {
+    this.isCoopMode = true;
+    this.coopSlot = this.coopClient.mySlot;
+    this.audio.init();
+    this.audio.applySettings(this.saveData.audio);
+    this.audio.stopBossMusic();
+    this.audio.startGameplayMusic();
+    this.ui.requestLandscapeOrientation();
+
+    this.clearEnemies();
+    this.coopEnemiesById.clear();
+    this.vfx.clearAll();
+    if (this.remoteWarrior) {
+      this.scene.remove(this.remoteWarrior.root);
+      this.remoteWarrior.dispose();
+    }
+
+    this.currentLevelIdx = Math.max(0, Math.min(9, levelNum - 1));
+    const cfg = LEVELS[this.currentLevelIdx];
+    this.forest.setAtmosphere(cfg.fogDensity, cfg.moonIntensity);
+
+    this.player.setFist(this.saveData.equippedFist);
+    this.player.setWeapon(this.saveData.activeWeapon);
+    this.player.shotgunAmmo = this.saveData.shotgunAmmo;
+    this.player.shotgunReserve = this.saveData.shotgunReserve;
+    this.player.reset();
+    this.player.position.x = this.coopSlot === 1 ? -2.2 : 2.2;
+    this.player.selectedPower = this.saveData.equippedPower;
+    this.player.model.setPlayerTag(`PLAYER ${this.coopSlot}`, this.coopSlot === 1 ? '#38bdf8' : '#f5b942');
+
+    // Spawn remote friend warrior
+    const friendSlot = this.coopSlot === 1 ? 2 : 1;
+    const friendInfo = playersInit.find((p) => p.slot === friendSlot);
+    this.remoteWarrior = new WarriorModel();
+    this.remoteWarrior.setPlayerTag(`PLAYER ${friendSlot}`, friendSlot === 1 ? '#38bdf8' : '#f5b942');
+    this.remoteWarrior.setEquippedWeapon(friendInfo?.weapon || 'katana');
+    if (friendInfo?.fist) this.remoteWarrior.setEquippedFist(friendInfo.fist);
+    this.remotePos.set(friendSlot === 1 ? -2.2 : 2.2, 0, 8);
+    this.remoteWarrior.root.position.copy(this.remotePos);
+    this.remoteHp = 100;
+    this.remoteDead = false;
+    this.remoteWeapon = friendInfo?.weapon || 'katana';
+    this.scene.add(this.remoteWarrior.root);
+
+    // Spawn shared synchronized ghosts
+    this.coopTotalGhosts = enemiesInit.length;
+    this.coopGhostsDefeated = 0;
+    for (const ei of enemiesInit) {
+      const e = new Enemy(
+        this.scene,
+        this.terrain,
+        this.vfx,
+        this.audio,
+        ei.type,
+        new THREE.Vector3(ei.x, 0, ei.z),
+        cfg.hpMultiplier,
+        cfg.dmgMultiplier
+      );
+      this.enemies.push(e);
+      this.coopEnemiesById.set(ei.id, e);
+    }
+
+    this.gameState = 'playing';
+    this.ui.rebuildPowerHotbar(this.player);
+    this.ui.showScreen('none');
   }
 
   private cyclePower(): void {
@@ -342,6 +619,15 @@ export class Game {
   }
 
   public startLevel(levelNum: number): void {
+    this.isCoopMode = false;
+    this.coopClient.disconnect();
+    this.ui.updateCoopHUD(false, 100, 'katana', false, 100, 'katana', false, 0, 0, false, false);
+    if (this.remoteWarrior) {
+      this.scene.remove(this.remoteWarrior.root);
+      this.remoteWarrior.dispose();
+      this.remoteWarrior = null;
+    }
+
     this.audio.init();
     this.audio.applySettings(this.saveData.audio);
     this.audio.stopBossMusic();
@@ -356,6 +642,9 @@ export class Game {
 
     this.forest.setAtmosphere(cfg.fogDensity, cfg.moonIntensity);
     this.player.setFist(this.saveData.equippedFist);
+    this.player.setWeapon(this.saveData.activeWeapon);
+    this.player.shotgunAmmo = this.saveData.shotgunAmmo;
+    this.player.shotgunReserve = this.saveData.shotgunReserve;
     this.player.reset();
     this.player.selectedPower = this.saveData.equippedPower;
 
@@ -506,11 +795,20 @@ export class Game {
 
   private quitToMenu(): void {
     this.gameState = 'menu';
+    this.isCoopMode = false;
+    this.coopClient.disconnect();
+    this.ui.updateCoopHUD(false, 100, 'katana', false, 100, 'katana', false, 0, 0, false, false);
+    if (this.remoteWarrior) {
+      this.scene.remove(this.remoteWarrior.root);
+      this.remoteWarrior.dispose();
+      this.remoteWarrior = null;
+    }
     document.exitPointerLock?.();
     this.audio.stopGameplayMusic();
     this.audio.startMenuMusic();
     this.clearEnemies();
     this.vfx.clearAll();
+    this.ui.refreshCoopUnlockState();
     this.ui.showScreen('menu');
   }
 
@@ -569,6 +867,12 @@ export class Game {
           const dir = dist > 0.01 ? toEnemy.clone().divideScalar(dist) : attackEvt.forward.clone();
           if (dir.dot(attackEvt.forward) >= attackEvt.coneDot || dist < 1.35) {
             landed = true;
+            if (this.isCoopMode) {
+              const enemyId = Array.from(this.coopEnemiesById.entries()).find(([, e]) => e === enemy)?.[0];
+              if (enemyId) {
+                this.coopClient.send({ type: 'damage_enemy', enemyId, damage: attackEvt.damage });
+              }
+            }
             const res = enemy.takeDamage(
               attackEvt.damage,
               dir,
@@ -607,6 +911,10 @@ export class Game {
           const enemyCenter = enemy.position.clone().add(new THREE.Vector3(0, 1.2, 0));
           if (p.mesh.position.distanceTo(enemyCenter) <= p.radius + enemy.radius + 0.45) {
             const dir = p.velocity.clone().setY(0).normalize();
+            if (this.isCoopMode) {
+              const enemyId = Array.from(this.coopEnemiesById.entries()).find(([, e]) => e === enemy)?.[0];
+              if (enemyId) this.coopClient.send({ type: 'damage_enemy', enemyId, damage: p.damage });
+            }
             const res = enemy.takeDamage(p.damage, dir, 9, 'spirit_beam');
             this.vfx.spawnExplosion(p.mesh.position, p.color, 3.2);
             this.ui.spawnFloatingNumber(enemyCenter, this.camera, String(res.dealt), 'power');
@@ -656,8 +964,8 @@ export class Game {
       }
     }
 
-    // Check player death
-    if (this.player.isDead) {
+    // Check player death (single-player vs co-op)
+    if (this.player.isDead && !this.isCoopMode) {
       this.gameState = 'ended';
       document.exitPointerLock?.();
       this.audio.stopGameplayMusic();
@@ -665,20 +973,79 @@ export class Game {
       return;
     }
 
-    // Wave & Boss Progression
+    // Co-Op Remote Sync
+    if (this.isCoopMode) {
+      if (this.remoteWarrior) {
+        this.remoteWarrior.root.position.lerp(this.remotePos, Math.min(1, dt * 12));
+        this.remoteWarrior.root.rotation.y = this.remoteRotY;
+        this.remoteWarrior.update(dt, this.totalTime);
+      }
+      this.coopSyncAccum += dt;
+      if (this.coopSyncAccum >= 0.06) {
+        this.coopSyncAccum = 0;
+        this.coopClient.send({
+          type: 'player_state',
+          x: this.player.position.x,
+          y: this.player.position.y,
+          z: this.player.position.z,
+          rotY: this.player.rotationY,
+          anim: this.player.model.currentAnim,
+          hp: this.player.hp,
+          weapon: this.player.activeWeapon,
+          fist: this.player.equippedFist,
+          dead: this.player.isDead
+        });
+        if (this.coopSlot === 1) {
+          const enemySync = Array.from(this.coopEnemiesById.entries())
+            .filter(([, e]) => e.state !== 'dead')
+            .map(([id, e]) => ({ id, x: e.position.x, z: e.position.z }));
+          this.coopClient.send({ type: 'enemy_sync', enemies: enemySync });
+        }
+      }
+
+      const p1Hp = this.coopSlot === 1 ? this.player.hp : this.remoteHp;
+      const p1Wpn = this.coopSlot === 1 ? this.player.activeWeapon : this.remoteWeapon;
+      const p1Dead = this.coopSlot === 1 ? this.player.isDead : this.remoteDead;
+      const p2Hp = this.coopSlot === 2 ? this.player.hp : this.remoteHp;
+      const p2Wpn = this.coopSlot === 2 ? this.player.activeWeapon : this.remoteWeapon;
+      const p2Dead = this.coopSlot === 2 ? this.player.isDead : this.remoteDead;
+      const canRevive = !this.player.isDead && this.remoteDead && this.player.position.distanceTo(this.remotePos) < 4.5;
+      this.ui.updateCoopHUD(
+        true,
+        p1Hp,
+        p1Wpn,
+        p1Dead,
+        p2Hp,
+        p2Wpn,
+        p2Dead,
+        this.coopGhostsDefeated,
+        this.coopTotalGhosts,
+        this.coopClient.connected,
+        canRevive
+      );
+    }
+
+    // Wave & Boss Progression (single-player only; co-op progression is server-authoritative)
     const livingEnemies = this.enemies.filter((e) => e.state !== 'dead').length;
     const cfg = LEVELS[this.currentLevelIdx];
-    if (livingEnemies === 0 && this.enemies.length === 0) {
+    if (!this.isCoopMode && livingEnemies === 0 && this.enemies.length === 0) {
       if (this.currentWaveIdx + 1 < cfg.waves.length) {
         this.currentWaveIdx++;
         this.spawnCurrentWave();
       } else if (!this.bossSpawned) {
         this.spawnBoss();
       } else {
-        // Level Completed! Evaluate performance & grant rewards
+        // Level Completed! Evaluate performance & grant rewards + unlock next weapon
         this.gameState = 'ended';
         document.exitPointerLock?.();
         this.audio.stopGameplayMusic();
+
+        const nextWeapon = getWeaponForLevel(Math.min(10, cfg.level + 1));
+        if (!this.saveData.unlockedWeapons.includes(nextWeapon.id)) {
+          this.saveData.unlockedWeapons.push(nextWeapon.id);
+        }
+        this.saveData.shotgunAmmo = this.player.shotgunAmmo;
+        this.saveData.shotgunReserve = this.player.shotgunReserve;
 
         const telemetry: CombatTelemetry = {
           level: cfg.level,
@@ -697,6 +1064,7 @@ export class Game {
 
         const reward = evaluateAndGrantRewards(this.saveData, telemetry, cfg.totalGhosts);
         this.saveProgress();
+        this.ui.refreshCoopUnlockState();
 
         if (cfg.level === 10) {
           this.ui.showFinalVictory(this.enemiesDefeatedInLevel, this.levelTime);

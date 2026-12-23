@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { FistId } from '../types/game';
+import { FistId, WeaponId } from '../types/game';
+import { WEAPON_MAP } from '../data/weapons';
+import { buildWeaponMesh } from './WeaponMesh';
 import { modelCache } from '../assets/ModelLoader';
 
 export type WarriorAnimName =
@@ -44,6 +46,11 @@ export class WarriorModel {
   private handMatR!: THREE.MeshStandardMaterial;
   private fistGlowMat!: THREE.MeshBasicMaterial;
   private equippedFist: FistId | null = null;
+  private equippedWeapon: WeaponId = 'katana';
+  private weaponMountR = new THREE.Group();
+  private weaponMountL = new THREE.Group();
+  private weaponDrawTimer = 0;
+  private nameTagSprite: THREE.Sprite | null = null;
 
   private disposables: Array<{ dispose: () => void }> = [];
 
@@ -227,6 +234,8 @@ export class WarriorModel {
     this.flameFistR.visible = false;
     armL.hand.add(this.flameFistL);
     armR.hand.add(this.flameFistR);
+    armL.hand.add(this.weaponMountL);
+    armR.hand.add(this.weaponMountR);
 
     // Legendary Fist Energy Aura (attached to hands)
     const fistAuraGeo = new THREE.SphereGeometry(0.095, 12, 10);
@@ -364,10 +373,12 @@ export class WarriorModel {
       if (handL) {
         handL.add(this.flameFistL);
         handL.add(this.fistAuraL);
+        handL.add(this.weaponMountL);
       }
       if (handR) {
         handR.add(this.flameFistR);
         handR.add(this.fistAuraR);
+        handR.add(this.weaponMountR);
       }
       if (shinR) {
         shinR.add(this.lightningLegR);
@@ -380,6 +391,7 @@ export class WarriorModel {
       this.actions[this.currentAnim]?.play();
       this.isGlbLoaded = true;
       this.setEquippedFist(this.equippedFist);
+      this.setEquippedWeapon(this.equippedWeapon);
     } catch {
       // Keep fallback procedural warrior if GLB fails
     }
@@ -850,8 +862,78 @@ export class WarriorModel {
     this.fistAuraR.visible = true;
   }
 
+  public setEquippedWeapon(weaponId: WeaponId): void {
+    this.equippedWeapon = weaponId;
+    this.weaponDrawTimer = 0.28;
+
+    const clearMount = (mount: THREE.Group) => {
+      while (mount.children.length > 0) {
+        const child = mount.children[0];
+        mount.remove(child);
+      }
+    };
+    clearMount(this.weaponMountR);
+    clearMount(this.weaponMountL);
+
+    const def = WEAPON_MAP[weaponId];
+    const rightWeapon = buildWeaponMesh(weaponId);
+    // Align grip nicely in hand
+    rightWeapon.rotation.set(Math.PI * 0.45, 0, 0);
+    if (this.isGlbLoaded) {
+      rightWeapon.scale.setScalar(1.35);
+    }
+    this.weaponMountR.add(rightWeapon);
+
+    if (def?.dualWield) {
+      const leftWeapon = buildWeaponMesh(weaponId);
+      leftWeapon.rotation.set(Math.PI * 0.45, 0, 0);
+      if (this.isGlbLoaded) {
+        leftWeapon.scale.setScalar(1.35);
+      }
+      this.weaponMountL.add(leftWeapon);
+    }
+  }
+
+  public setPlayerTag(label: string, colorHex = '#38bdf8'): void {
+    if (this.nameTagSprite) {
+      this.root.remove(this.nameTagSprite);
+    }
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 64;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = 'rgba(10, 6, 14, 0.72)';
+    ctx.fillRect(24, 10, 208, 42);
+    ctx.strokeStyle = colorHex;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(24, 10, 208, 42);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 26px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 128, 32);
+
+    const tex = new THREE.CanvasTexture(c);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    this.disposables.push(tex, mat);
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.set(0, 2.25, 0);
+    sprite.scale.set(1.2, 0.3, 1);
+    this.nameTagSprite = sprite;
+    this.root.add(sprite);
+  }
+
   public update(dt: number, elapsed: number): void {
     this.mixer.update(dt);
+    if (this.weaponDrawTimer > 0) {
+      this.weaponDrawTimer = Math.max(0, this.weaponDrawTimer - dt);
+      const s = 1 - (this.weaponDrawTimer / 0.28) * 0.45;
+      this.weaponMountR.scale.setScalar(s);
+      this.weaponMountL.scale.setScalar(s);
+    } else {
+      this.weaponMountR.scale.setScalar(1);
+      this.weaponMountL.scale.setScalar(1);
+    }
     if (this.fistAuraL.visible) {
       const pulse = 0.92 + Math.sin(elapsed * 14) * 0.16;
       this.fistAuraL.scale.setScalar(pulse);

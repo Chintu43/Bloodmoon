@@ -25,6 +25,37 @@ export type PowerId =
   | 'gravity_crush'
   | 'blood_moon_ultimate';
 
+export type WeaponId =
+  | 'katana'
+  | 'dual_daggers'
+  | 'battle_axe'
+  | 'twin_blades'
+  | 'war_hammer'
+  | 'compact_shotgun'
+  | 'spear'
+  | 'scythe'
+  | 'dual_swords'
+  | 'blood_moon_blade';
+
+export interface WeaponDef {
+  id: WeaponId;
+  unlockLevel: number;
+  name: string;
+  type: 'Melee' | 'Firearm' | 'Legendary Melee';
+  icon: string;
+  color: string;
+  damage: number;
+  speedMult: number;
+  range: number;
+  coneDot: number;
+  knockback: number;
+  dualWield?: boolean;
+  isFirearm?: boolean;
+  maxMag?: number;
+  maxReserve?: number;
+  specialDesc: string;
+}
+
 export type FistId =
   | 'titan_fist'
   | 'inferno_fist'
@@ -131,6 +162,11 @@ export interface SaveData {
   equippedPower: PowerId;
   unlockedFists: FistId[];
   equippedFist: FistId | null;
+  unlockedWeapons: WeaponId[];
+  equippedWeapons: WeaponId[];
+  activeWeapon: WeaponId;
+  shotgunAmmo: number;
+  shotgunReserve: number;
   bestScore: number;
   spiritShards: number;
   graphics: GraphicsQuality;

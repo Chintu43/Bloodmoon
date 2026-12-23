@@ -1,13 +1,16 @@
 import * as THREE from 'three';
 import { LEVELS } from '../data/levels';
 import { FIST_MAP, LEGENDARY_FISTS, POWER_MAP, POWERS } from '../data/powers';
+import { WEAPON_MAP, WEAPONS } from '../data/weapons';
+import { buildWeaponMesh } from '../entities/WeaponMesh';
 import {
   CombatTelemetry,
   FistId,
   GraphicsQuality,
   PowerId,
   SaveData,
-  TouchMode
+  TouchMode,
+  WeaponId
 } from '../types/game';
 import { LevelRewardResult } from '../combat/Progression';
 import { Player } from '../entities/Player';
@@ -17,8 +20,13 @@ export type ScreenName =
   | 'none'
   | 'menu'
   | 'levels'
+  | 'weapons'
   | 'powers'
   | 'fists'
+  | 'coopMenu'
+  | 'coopWait'
+  | 'coopJoin'
+  | 'coopResult'
   | 'settings'
   | 'howto'
   | 'complete'
@@ -34,6 +42,13 @@ export interface UIActions {
   onQuitToMenu: () => void;
   onSelectPower: (power: PowerId) => void;
   onEquipFist: (fist: FistId | null) => void;
+  onSwitchWeapon: () => void;
+  onWeaponsChanged: () => void;
+  onCreateRoom: (level: number) => void;
+  onJoinRoom: (code: string) => void;
+  onCancelRoom: () => void;
+  onCoopRevive: () => void;
+  onCoopRetry: () => void;
   onSettingsChanged: (save: SaveData) => void;
   onMobileAction: (action: 'punch' | 'kick' | 'jump' | 'dodge' | 'special' | 'blockStart' | 'blockEnd') => void;
 }
@@ -71,8 +86,13 @@ export class UIManager {
     this.screens = {
       menu: document.getElementById('screen-menu')!,
       levels: document.getElementById('screen-levels')!,
+      weapons: document.getElementById('screen-weapons')!,
       powers: document.getElementById('screen-powers')!,
       fists: document.getElementById('screen-fists')!,
+      coopMenu: document.getElementById('screen-coop-menu')!,
+      coopWait: document.getElementById('screen-coop-wait')!,
+      coopJoin: document.getElementById('screen-coop-join')!,
+      coopResult: document.getElementById('screen-coop-result')!,
       settings: document.getElementById('screen-settings')!,
       howto: document.getElementById('screen-howto')!,
       complete: document.getElementById('screen-complete')!,
@@ -84,6 +104,7 @@ export class UIManager {
     this.bindJoystick();
     this.syncSettingsUI();
     this.refreshTouchVisibility();
+    this.refreshCoopUnlockState();
 
     window.addEventListener('resize', () => this.refreshTouchVisibility());
     window.addEventListener('orientationchange', () => this.refreshTouchVisibility());
@@ -91,9 +112,22 @@ export class UIManager {
 
   private bindButtons(): void {
     document.getElementById('btn-play')!.onclick = () => this.actions.onPlayCampaign();
+    document.getElementById('btn-coop')!.onclick = () => {
+      if (!this.isCoopUnlocked()) {
+        alert('Unlock Play With Friends by reaching Level 5.');
+        return;
+      }
+      this.populateCoopLevelSelect();
+      document.getElementById('coop-menu-error')!.classList.add('hidden');
+      this.showScreen('coopMenu');
+    };
     document.getElementById('btn-levels')!.onclick = () => {
       this.renderLevelsGrid();
       this.showScreen('levels');
+    };
+    document.getElementById('btn-weapons')!.onclick = () => {
+      this.renderWeaponsGrid();
+      this.showScreen('weapons');
     };
     document.getElementById('btn-powers')!.onclick = () => {
       this.renderPowersGrid();
@@ -103,6 +137,35 @@ export class UIManager {
       this.renderFistsGrid();
       this.showScreen('fists');
     };
+    document.getElementById('btn-switch-weapon')!.onclick = () => this.actions.onSwitchWeapon();
+
+    document.getElementById('btn-create-room')!.onclick = () => {
+      const lvl = Number((document.getElementById('coop-level-select') as HTMLSelectElement).value) || 5;
+      this.actions.onCreateRoom(lvl);
+    };
+    document.getElementById('btn-enter-code')!.onclick = () => {
+      document.getElementById('join-error-msg')!.classList.add('hidden');
+      (document.getElementById('input-room-code') as HTMLInputElement).value = '';
+      this.showScreen('coopJoin');
+    };
+    document.getElementById('btn-copy-code')!.onclick = () => {
+      const code = document.getElementById('wait-room-code')!.textContent || '';
+      navigator.clipboard?.writeText(code).catch(() => {});
+      const btn = document.getElementById('btn-copy-code')!;
+      btn.textContent = 'COPIED!';
+      window.setTimeout(() => {
+        btn.textContent = 'COPY CODE';
+      }, 1600);
+    };
+    document.getElementById('btn-cancel-room')!.onclick = () => this.actions.onCancelRoom();
+    document.getElementById('btn-join-room')!.onclick = () => {
+      const code = (document.getElementById('input-room-code') as HTMLInputElement).value.trim().toUpperCase();
+      this.actions.onJoinRoom(code);
+    };
+    document.getElementById('btn-join-back')!.onclick = () => this.showScreen('coopMenu');
+    document.getElementById('btn-coop-revive')!.onclick = () => this.actions.onCoopRevive();
+    document.getElementById('btn-coop-retry')!.onclick = () => this.actions.onCoopRetry();
+    document.getElementById('btn-coop-home')!.onclick = () => this.actions.onQuitToMenu();
     document.getElementById('btn-settings')!.onclick = () => {
       this.showSettings(false);
     };
@@ -341,6 +404,162 @@ export class UIManager {
     this.showScreen('settings');
   }
 
+  public isCoopUnlocked(): boolean {
+    return this.saveData.completedLevels.includes(5) || this.saveData.highestUnlockedLevel >= 6;
+  }
+
+  public refreshCoopUnlockState(): void {
+    const unlocked = this.isCoopUnlocked();
+    const btn = document.getElementById('btn-coop')!;
+    const label = document.getElementById('btn-coop-label')!;
+    const sub = document.getElementById('btn-coop-sub')!;
+    btn.classList.toggle('locked', !unlocked);
+    label.textContent = unlocked ? '🤝 PLAY WITH FRIENDS' : '🔒 PLAY WITH FRIENDS';
+    sub.textContent = unlocked
+      ? '2-Player Online Co-Op Unlocked!'
+      : 'Unlock Play With Friends by reaching Level 5.';
+  }
+
+  private populateCoopLevelSelect(): void {
+    const sel = document.getElementById('coop-level-select') as HTMLSelectElement;
+    sel.innerHTML = '';
+    LEVELS.forEach((l) => {
+      if (l.level <= this.saveData.highestUnlockedLevel) {
+        const opt = document.createElement('option');
+        opt.value = String(l.level);
+        opt.textContent = `Level ${l.level} — ${l.title} (${l.totalGhosts} Ghosts)`;
+        sel.appendChild(opt);
+      }
+    });
+    sel.value = String(Math.min(5, this.saveData.highestUnlockedLevel));
+  }
+
+  public showCoopWaiting(code: string): void {
+    document.getElementById('wait-room-code')!.textContent = code;
+    document.getElementById('wait-p2-status')!.textContent = 'Waiting for friend...';
+    document.getElementById('wait-conn-status')!.textContent = 'Connected';
+    this.showScreen('coopWait');
+  }
+
+  public showCoopMenuError(msg: string): void {
+    const el = document.getElementById('coop-menu-error')!;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+
+  public showJoinError(msg: string): void {
+    const el = document.getElementById('join-error-msg')!;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+
+  public updateCoopHUD(
+    visible: boolean,
+    p1Hp: number,
+    p1Weapon: WeaponId,
+    p1Dead: boolean,
+    p2Hp: number,
+    p2Weapon: WeaponId,
+    p2Dead: boolean,
+    ghostsDefeated: number,
+    totalGhosts: number,
+    connected: boolean,
+    canRevive: boolean
+  ): void {
+    const hud = document.getElementById('coop-hud')!;
+    hud.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    document.getElementById('coop-p1-hp')!.textContent = `${Math.max(0, Math.round(p1Hp))} HP`;
+    document.getElementById('coop-p1-wpn')!.textContent = WEAPON_MAP[p1Weapon]?.name || p1Weapon;
+    document.getElementById('coop-p1-st')!.textContent = p1Dead ? 'DOWN' : 'ALIVE';
+    document.getElementById('coop-p2-hp')!.textContent = `${Math.max(0, Math.round(p2Hp))} HP`;
+    document.getElementById('coop-p2-wpn')!.textContent = WEAPON_MAP[p2Weapon]?.name || p2Weapon;
+    document.getElementById('coop-p2-st')!.textContent = p2Dead ? 'DOWN' : 'ALIVE';
+    document.getElementById('coop-shared-ghosts')!.textContent = `GHOSTS: ${ghostsDefeated} / ${totalGhosts}`;
+    document.getElementById('coop-conn-status')!.textContent = connected ? '● CONNECTED' : '○ RECONNECTING';
+    document.getElementById('btn-coop-revive')!.classList.toggle('hidden', !canRevive);
+  }
+
+  public showCoopResult(victory: boolean, ghostsDefeated: number, p1Dmg: number, p2Dmg: number): void {
+    document.getElementById('coop-res-badge')!.textContent = victory ? 'CO-OP VICTORY' : 'CO-OP DEFEAT';
+    document.getElementById('coop-res-title')!.textContent = victory ? 'GHOSTS VANQUISHED' : 'BOTH WARRIORS FALLEN';
+    document.getElementById('coop-res-ghosts')!.textContent = String(ghostsDefeated);
+    document.getElementById('coop-res-p1dmg')!.textContent = String(p1Dmg);
+    document.getElementById('coop-res-p2dmg')!.textContent = String(p2Dmg);
+    this.showScreen('coopResult');
+  }
+
+  public renderWeaponsGrid(): void {
+    const grid = document.getElementById('weapons-grid')!;
+    grid.innerHTML = '';
+    WEAPONS.forEach((w) => {
+      const unlocked = this.saveData.unlockedWeapons.includes(w.id);
+      const inLoadout = this.saveData.equippedWeapons.includes(w.id);
+      const isActive = this.saveData.activeWeapon === w.id;
+      const card = document.createElement('div');
+      card.className = `power-card ${unlocked ? '' : 'locked'} ${isActive ? 'equipped' : ''}`;
+      card.style.cursor = unlocked ? 'pointer' : 'not-allowed';
+
+      const previewCanvas = document.createElement('canvas');
+      previewCanvas.width = 72;
+      previewCanvas.height = 56;
+      previewCanvas.style.borderRadius = '6px';
+      previewCanvas.style.background = 'rgba(0,0,0,0.45)';
+      previewCanvas.style.float = 'right';
+
+      card.innerHTML = `
+        <div class="power-card-head">
+          <span>${w.icon}</span>
+          <span style="color:${w.color}">${w.name}</span>
+          <span style="margin-left:auto;font-size:10px;color:${isActive ? '#4ade80' : inLoadout ? '#38bdf8' : '#f5b942'}">
+            ${isActive ? 'ACTIVE' : inLoadout ? 'EQUIPPED' : unlocked ? 'UNLOCKED' : `LVL ${w.unlockLevel}`}
+          </span>
+        </div>
+        <div style="font-size:10.5px;color:#93c5fd;margin-bottom:4px;">
+          ${w.type} • DMG: ${w.damage} • SPD: ${w.speedMult}x
+          ${w.isFirearm ? ` • AMMO: ${this.saveData.shotgunAmmo}/${this.saveData.shotgunReserve}` : ''}
+        </div>
+        <div class="power-card-desc">${w.specialDesc}</div>
+      `;
+      card.prepend(previewCanvas);
+      this.renderWeaponSnapshot(previewCanvas, w.id);
+
+      if (unlocked) {
+        card.onclick = () => {
+          if (!this.saveData.equippedWeapons.includes(w.id)) {
+            this.saveData.equippedWeapons.push(w.id);
+          }
+          this.saveData.activeWeapon = w.id;
+          this.actions.onWeaponsChanged();
+          this.renderWeaponsGrid();
+        };
+      }
+      grid.appendChild(card);
+    });
+  }
+
+  private renderWeaponSnapshot(canvas: HTMLCanvasElement, weaponId: WeaponId): void {
+    try {
+      const r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+      r.setSize(72, 56, false);
+      const s = new THREE.Scene();
+      const c = new THREE.PerspectiveCamera(40, 72 / 56, 0.1, 10);
+      c.position.set(0.8, 0.45, 1.35);
+      c.lookAt(0, 0.1, 0.35);
+      s.add(new THREE.AmbientLight('#ffffff', 1.2));
+      const d = new THREE.DirectionalLight('#ff6b6b', 1.8);
+      d.position.set(2, 3, 2);
+      s.add(d);
+      const mesh = buildWeaponMesh(weaponId);
+      mesh.rotation.y = Math.PI * 0.35;
+      s.add(mesh);
+      r.render(s, c);
+      r.dispose();
+    } catch {
+      // Ignore WebGL context limit on low-end devices
+    }
+  }
+
   public renderLevelsGrid(): void {
     const grid = document.getElementById('levels-grid')!;
     grid.innerHTML = '';
@@ -458,6 +677,17 @@ export class UIManager {
     this.hpText.textContent = `${player.hp} / ${player.maxHp}`;
     this.energyFill.style.width = `${(player.energy / player.maxEnergy) * 100}%`;
     this.energyText.textContent = `${Math.floor(player.energy)} / ${player.maxEnergy}`;
+
+    const wDef = WEAPON_MAP[player.activeWeapon];
+    document.getElementById('weapon-hud-icon')!.textContent = wDef?.icon || '⚔️';
+    document.getElementById('weapon-hud-name')!.textContent = wDef?.name || 'Katana';
+    const ammoEl = document.getElementById('weapon-hud-ammo')!;
+    if (wDef?.isFirearm) {
+      ammoEl.classList.remove('hidden');
+      ammoEl.textContent = `${player.shotgunAmmo} / ${player.shotgunReserve}`;
+    } else {
+      ammoEl.classList.add('hidden');
+    }
 
     this.levelTitle.textContent = `LEVEL ${levelNum} — ${levelTitle}`;
     this.waveInfo.textContent = boss && boss.state !== 'dead' ? `${waveLabel} • ACTIVE BOSS` : `${waveLabel} • ACTIVE: ${enemyCount}`;

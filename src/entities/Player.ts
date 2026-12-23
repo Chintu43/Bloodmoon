@@ -3,7 +3,8 @@ import { WarriorModel, WarriorAnimName } from './WarriorModel';
 import { Terrain } from '../world/Terrain';
 import { WorldObstacle } from '../world/ForestEnvironment';
 import { FIST_MAP, POWER_MAP } from '../data/powers';
-import { FistId, PowerId } from '../types/game';
+import { WEAPON_MAP } from '../data/weapons';
+import { FistId, PowerId, WeaponId } from '../types/game';
 import { VFXManager } from '../combat/VFXManager';
 import { AudioManager } from '../audio/AudioManager';
 
@@ -17,6 +18,7 @@ export interface AttackEvent {
   isHeavy: boolean;
   powerTag?: PowerId;
   fistTag?: FistId;
+  weaponTag?: WeaponId;
   stunDuration?: number;
   color: string;
 }
@@ -61,9 +63,12 @@ export class Player {
   private comboResetTimer = 0;
   private hitStunTimer = 0;
 
-  // Powers & Fists
+  // Powers, Fists & Weapons
   public selectedPower: PowerId = 'flame_punch';
   public equippedFist: FistId | null = null;
+  public activeWeapon: WeaponId = 'katana';
+  public shotgunAmmo = 6;
+  public shotgunReserve = 12;
   public cooldowns: Record<PowerId, number> = {
     flame_punch: 0,
     lightning_kick: 0,
@@ -155,6 +160,7 @@ export class Player {
     this.model.strengthAuraMesh.visible = false;
     this.model.bloodMoonAuraMesh.visible = false;
     this.model.setEquippedFist(this.equippedFist);
+    this.model.setEquippedWeapon(this.activeWeapon);
     this.model.playAnim('idle', 0.05);
     this.syncTransform();
   }
@@ -164,25 +170,61 @@ export class Player {
     this.model.setEquippedFist(fist);
   }
 
+  public setWeapon(weapon: WeaponId): void {
+    this.activeWeapon = weapon;
+    this.model.setEquippedWeapon(weapon);
+  }
+
   public getForward(): THREE.Vector3 {
     return new THREE.Vector3(Math.sin(this.rotationY), 0, Math.cos(this.rotationY)).normalize();
   }
 
-  public triggerPunch(cameraYaw: number): void {
+  public triggerPunch(cameraYaw: number, onAmmoEmpty?: () => void): void {
     if (this.isDead || this.isDodging || this.hitStunTimer > 0) return;
     if (this.attackTimer > 0.08) return;
 
     this.rotationY = cameraYaw + Math.PI;
+    const wDef = WEAPON_MAP[this.activeWeapon];
+
+    // Compact Shotgun (Level 6 firearm) — limited ammo!
+    if (wDef?.isFirearm) {
+      if (this.shotgunAmmo <= 0) {
+        if (this.shotgunReserve > 0) {
+          const reload = Math.min(wDef.maxMag ?? 6, this.shotgunReserve);
+          this.shotgunAmmo += reload;
+          this.shotgunReserve -= reload;
+        } else {
+          onAmmoEmpty?.();
+          return;
+        }
+      }
+      this.shotgunAmmo--;
+      this.startAttack('heavyPunch', 0.42);
+      const fwd = this.getForward();
+      const origin = this.position.clone().add(new THREE.Vector3(0, 1.35, 0)).addScaledVector(fwd, 0.85);
+      for (let i = -2; i <= 2; i++) {
+        const pelletDir = fwd.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), i * 0.09);
+        this.vfx.spawnProjectile(origin, pelletDir, 34, Math.round(wDef.damage * 0.42), true, '#fb923c', 0.16);
+      }
+      this.vfx.spawnHitSparks(origin, '#fbbf24', 10);
+      this.audio.playPowerSound('explosion');
+      if (this.shotgunAmmo <= 0 && this.shotgunReserve <= 0) {
+        onAmmoEmpty?.();
+      }
+      return;
+    }
+
     this.comboResetTimer = 1.1;
+    const speedScale = 1 / (wDef?.speedMult ?? 1);
 
     if (this.comboStep === 0) {
-      this.startAttack('leftPunch', 0.34);
+      this.startAttack('leftPunch', 0.34 * speedScale);
       this.comboStep = 1;
     } else if (this.comboStep === 1) {
-      this.startAttack('rightPunch', 0.36);
+      this.startAttack('rightPunch', 0.36 * speedScale);
       this.comboStep = 2;
     } else {
-      this.startAttack('heavyPunch', 0.5);
+      this.startAttack('heavyPunch', 0.5 * speedScale);
       this.comboStep = 0;
     }
   }
@@ -609,11 +651,35 @@ export class Player {
   private buildAttackEvent(type: 'leftPunch' | 'rightPunch' | 'heavyPunch' | 'frontKick' | 'roundhouseKick'): AttackEvent {
     const isKick = type === 'frontKick' || type === 'roundhouseKick';
     const isHeavy = type === 'heavyPunch' || type === 'roundhouseKick';
-    const baseDmg = type === 'leftPunch' ? 18 : type === 'rightPunch' ? 22 : type === 'heavyPunch' ? 34 : type === 'frontKick' ? 26 : 38;
+    const wDef = WEAPON_MAP[this.activeWeapon];
+    if (wDef?.isFirearm && !isKick) {
+      // Firearm damage is handled by buckshot pellets in triggerPunch
+      return {
+        origin: this.position.clone(),
+        forward: this.getForward(),
+        range: 0,
+        coneDot: 1,
+        damage: 0,
+        knockback: 0,
+        isHeavy: false,
+        color: '#fb923c'
+      };
+    }
+
+    const baseWeaponDmg = wDef ? wDef.damage : 22;
+    const baseDmg = isKick
+      ? type === 'frontKick'
+        ? 26
+        : 38
+      : type === 'leftPunch'
+        ? baseWeaponDmg * 0.85
+        : type === 'rightPunch'
+          ? baseWeaponDmg
+          : baseWeaponDmg * 1.45;
 
     let dmg = baseDmg;
-    let knockback = isHeavy ? 9.5 : 4.2;
-    let color = '#fbbf24';
+    let knockback = isHeavy ? (wDef?.knockback ?? 8) * 1.35 : wDef?.knockback ?? 4.2;
+    let color = wDef?.color ?? '#fbbf24';
     let powerTag: PowerId | undefined;
     let fistTag: FistId | undefined;
     let stunDuration = 0;
@@ -628,6 +694,10 @@ export class Player {
       if (this.equippedFist === 'blood_moon_fist' && isHeavy) {
         this.vfx.spawnShockwave(this.position, '#ff1e2d', 5.0);
       }
+    }
+
+    if (this.activeWeapon === 'blood_moon_blade' && isHeavy && !isKick) {
+      this.vfx.spawnShockwave(this.position, '#ff1e2d', 5.5);
     }
 
     if (!isKick && this.flamePunchTimer > 0) {
@@ -654,13 +724,14 @@ export class Player {
     return {
       origin,
       forward: fwd,
-      range: isKick ? 3.2 : 2.75,
-      coneDot: 0.25,
+      range: isKick ? 3.2 : wDef?.range ?? 2.9,
+      coneDot: isKick ? 0.25 : wDef?.coneDot ?? 0.25,
       damage: Math.round(dmg),
       knockback,
       isHeavy,
       powerTag,
       fistTag,
+      weaponTag: isKick ? undefined : this.activeWeapon,
       stunDuration,
       color
     };
